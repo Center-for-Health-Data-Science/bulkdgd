@@ -2607,6 +2607,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                        n_rep_per_comp: int,
                        seed: Optional[int],
                        samples_names: Optional[list[str]] = None,
+                       samples_counts: Optional[torch.Tensor] = None,
                        mode: str = "sample_keyed",
                        index_file: Optional[str] = None,
                        original_n_samples: Optional[int] = None,
@@ -2624,21 +2625,26 @@ class BulkDGDBase(nn.Module, abc.ABC):
             mixture component for each sample.
 
         seed : :class:`int`, optional
-            The initialization seed, required by ``sample_keyed`` and
-            ``legacy_indexed``.
+            The initialization seed, required by ``sample_keyed``,
+            ``count_keyed`` and ``legacy_indexed``.
 
         samples_names : :class:`list` of :class:`str`, optional
             The sample names, required by ``sample_keyed`` and
             ``legacy_indexed``.
 
+        samples_counts : :class:`torch.Tensor`, optional
+            The samples' counts, shaped (samples, genes) in the
+            model's gene order, required by ``count_keyed``.
+
         mode : :class:`str`, {``"sample_keyed"``, \
-            ``"legacy_positional"``, ``"legacy_indexed"``}, \
-            ``"sample_keyed"``
+            ``"count_keyed"``, ``"legacy_positional"``, \
+            ``"legacy_indexed"``}, ``"sample_keyed"``
             The initialization mode: ``sample_keyed`` draws an
-            independent stream per sample ID, ``legacy_positional``
-            one global stream in chunk order, and ``legacy_indexed``
-            the ``legacy_positional`` draws of the positions in an
-            index table.
+            independent stream per sample ID, ``count_keyed`` per
+            count vector, ``legacy_positional`` one global stream in
+            chunk order, and ``legacy_indexed`` the
+            ``legacy_positional`` draws of the positions in an index
+            table.
 
         index_file : :class:`str`, optional
             The CSV file mapping sample names to their absolute
@@ -2659,7 +2665,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
         """
 
         # Set the supported initialization modes.
-        modes = {"sample_keyed", "legacy_positional", "legacy_indexed"}
+        modes = {"sample_keyed", "count_keyed", "legacy_positional",
+                 "legacy_indexed"}
 
         # If the user provided an unsupported initialization mode
         if mode not in modes:
@@ -2739,15 +2746,19 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
-        def draw_sample_keyed(sample_ids: list[str]) -> torch.Tensor:
-            """Draw candidates keyed by sample identity, independent
+        def draw_keyed(keys: list[bytes],
+                       person: bytes) -> torch.Tensor:
+            """Draw candidates keyed by each sample's key, independent
             of row, chunk and order.
 
             Parameters
             ----------
-            sample_ids : :class:`list`
-                The sample IDs to draw candidates for, in the order
-                the result is returned in.
+            keys : :class:`list` of :class:`bytes`
+                The samples' keys, in the order the result is
+                returned in.
+
+            person : :class:`bytes`
+                The personalization string of the keys' digests.
 
             Returns
             -------
@@ -2759,18 +2770,17 @@ class BulkDGDBase(nn.Module, abc.ABC):
             # Initialize the list of per-sample standard normal draws.
             standard_normal = []
 
-            # For each sample ID
-            for sample_id in sample_ids:
+            # For each sample's key
+            for key in keys:
 
                 # Build the per-sample payload to seed the digest with.
-                payload = \
-                    f"{int(seed)}\0{sample_id}".encode("utf-8")
+                payload = f"{int(seed)}\0".encode("utf-8") + key
 
                 # Hash the payload into a fixed-size digest.
                 digest = hashlib.blake2b(
                     payload,
                     digest_size = 8,
-                    person = b"BulkDGD.init.v1").digest()
+                    person = person).digest()
 
                 # Turn the digest into a valid torch seed.
                 sample_seed = \
@@ -2784,7 +2794,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 # Seed the generator.
                 generator.manual_seed(sample_seed)
 
-                # Draw the standard normal samples for this sample ID.
+                # Draw the standard normal samples for this sample.
                 standard_normal.append(
                     torch.randn((n_rep_per_comp, n_components, n_dim),
                                 generator = generator,
@@ -2968,8 +2978,11 @@ class BulkDGDBase(nn.Module, abc.ABC):
             # If there are sample-keyed samples
             if keyed_ids:
 
-                # Draw their candidates.
-                keyed_samples = draw_sample_keyed(keyed_ids)
+                # Draw their candidates, keyed by sample ID.
+                keyed_samples = draw_keyed(
+                    [sample_id.encode("utf-8")
+                     for sample_id in keyed_ids],
+                    b"BulkDGD.init.v1")
 
                 # For each sample-keyed sample
                 for i, sample_id in enumerate(keyed_ids):
@@ -3087,6 +3100,22 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
+        # If the count-keyed initialization mode was requested
+        if mode == "count_keyed":
+
+            # Get the counts as little-endian 64-bit integers.
+            counts = \
+                samples_counts.detach().cpu().numpy().astype("<i8")
+
+            # Draw the candidates, keyed by each sample's counts, and
+            # return them.
+            return draw_keyed(
+                [sample_counts.tobytes() for sample_counts in counts],
+                b"BulkDGD.counts").reshape(
+                    n_samples * n_rep_per_comp * n_components, n_dim)
+
+        #-------------------------------------------------------------#
+
         # If no seed was given
         if seed is None:
 
@@ -3124,9 +3153,11 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 "Sample IDs must be unique after conversion to strings "
                 "when 'sample_keyed' initialization is used.")
 
-        # Draw and return the candidates.
-        return draw_sample_keyed(samples_names).reshape(
-            n_samples * n_rep_per_comp * n_components, n_dim)
+        # Draw the candidates, keyed by sample ID, and return them.
+        return draw_keyed(
+            [sample_id.encode("utf-8") for sample_id in samples_names],
+            b"BulkDGD.init.v1").reshape(
+                n_samples * n_rep_per_comp * n_components, n_dim)
 
 
     def _get_representations_two_opt(
@@ -3295,6 +3326,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     n_rep_per_comp = n_rep_per_comp,
                     seed = seed,
                     samples_names = dataset.samples,
+                    samples_counts = dataset.data_exp,
                     mode = mode,
                     index_file = init_options.get("index_file"),
                     original_n_samples = \

@@ -104,8 +104,9 @@ scheme_options:
   # Set how the candidate representations are placed.
   initialization:
 
-    # Key every seed's draws by sample ID, independently of input
-    # ordering, subsetting and chunking.
+    # Key every seed's draws by sample ID ('sample_keyed') or counts
+    # ('count_keyed'), independently of input ordering, subsetting
+    # and chunking.
     mode: sample_keyed
 
     # Set the distinct seeds to run. Each seed returns one

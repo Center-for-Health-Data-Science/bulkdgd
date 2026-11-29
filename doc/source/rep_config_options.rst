@@ -127,6 +127,12 @@ The options that can be specified are described below.
         sample gets the same candidates whatever its position, the
         samples beside it, or its chunk.
 
+      * ``"count_keyed"`` derives the stream from the seed and the
+        sample's counts (as 64-bit integers, in the model's gene
+        order), so samples with identical counts get the same
+        candidates whatever their IDs, positions, neighbours or
+        chunks.
+
       * ``"legacy_positional"`` consumes one stream in input order, so
         the candidate assigned to a sample depends on its position and on
         the size of the input chunk. Reproducing representations found

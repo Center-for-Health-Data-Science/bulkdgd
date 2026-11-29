@@ -959,7 +959,8 @@ def parse_config_rep(config: Optional[dict[str, object]]) -> \
 
             # Define the supported modes.
             modes = {
-                "sample_keyed", "legacy_positional", "legacy_indexed"}
+                "sample_keyed", "count_keyed", "legacy_positional",
+                "legacy_indexed"}
 
             # If the mode is not one of the supported ones
             if mode not in modes:
@@ -967,8 +968,8 @@ def parse_config_rep(config: Optional[dict[str, object]]) -> \
                 # Add an error.
                 errors.append(
                     "scheme_options.initialization.mode: 'mode' must "
-                    "be one of: legacy_indexed, legacy_positional, "
-                    "sample_keyed.")
+                    "be one of: count_keyed, legacy_indexed, "
+                    "legacy_positional, sample_keyed.")
 
             # Get the scheme type.
             scheme_type = config_validated.get("scheme_type")
@@ -1026,7 +1027,8 @@ def parse_config_rep(config: Optional[dict[str, object]]) -> \
 
                 # If the mode requires an integer seed and it is not
                 # one
-                if mode in {"sample_keyed", "legacy_indexed"} and \
+                if mode in {"sample_keyed", "count_keyed",
+                            "legacy_indexed"} and \
                         type(seed) is not int:
 
                     # Add an error.
