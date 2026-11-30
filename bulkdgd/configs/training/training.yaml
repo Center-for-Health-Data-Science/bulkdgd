@@ -569,3 +569,13 @@ gmm_final_training_options:
   #
   # Options: 'covariance_only', 'full_em'.
   fit: covariance_only
+
+
+#######################################################################
+
+
+# Set the largest size, in bytes, of the tensors in one parameter
+# file. A larger state is saved as several files and an index.
+#
+# Type: int or null.
+max_shard_size: null

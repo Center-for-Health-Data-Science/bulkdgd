@@ -454,3 +454,5 @@ The options that can be specified are described below.
 * ``"early_stopping_options"`` is a dictionary of options for the early stopping criteria. It can contain the following options:
 
    * ``"patience"`` is the number of epochs with no improvement after which training will be stopped if early stopping is enabled. This is a positive integer that defaults to ``10``.
+
+* ``"max_shard_size"`` is the largest size, in bytes, of the tensors in one parameter file. A state larger than this (the latent space's, the decoder's, the final Gaussian mixture's, or one saved at the end of an epoch) is written as a YAML index under the file's name and shards named ``<name>-00001-of-<n>.pth`` beside it, and a tensor larger than this is split along its first dimension. This is a positive integer or ``None``, and defaults to ``None`` (a single file).

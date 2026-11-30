@@ -525,3 +525,13 @@ early_stopping_options:
   #
   # Type: int.
   patience: 10
+
+
+#######################################################################
+
+
+# Set the largest size, in bytes, of the tensors in one parameter
+# file. A larger state is saved as several files and an index.
+#
+# Type: int or null.
+max_shard_size: null

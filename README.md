@@ -33,6 +33,7 @@ The trained decoder's parameters (``dec.pth``, too large to distribute on PyPI) 
 * Representation searches can refine each candidate with its own L-BFGS after the first optimization (``candidate_lbfgs``) and set the second optimization's batch size (``rows_per_batch``).
 * DEA: two-sided equal-tail p-values, a choice of p-value methods, GPU computation, and predicted means scaled as in training.
 * ``bulkdgd_get_recount3`` builds datasets from Recount3 study configurations.
+* Parameter files can be written as shards and an index (``max_shard_size``), and ``bulkdgd_shard_parameters`` converts existing ones.
 * ``bulkdgd`` requires ``tgmm`` 0.4.1 or later.
 
 ## Version 2.0.1

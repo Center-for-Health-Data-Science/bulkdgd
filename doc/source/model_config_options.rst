@@ -76,7 +76,7 @@ The options that can be specified are described below.
 
 * ``"latent_options"`` is a dictionary containing the options for the GMM. The options that can be specified in this dictionary depend on the type of GMM used.
 
-   * If you are loading a trained model, ``"latent_pth_file"`` is the path to the .pth file containing the state dictionary of the latent space. 
+   * If you are loading a trained model, ``"latent_pth_file"`` is the path to the .pth file containing the state dictionary of the latent space, or to the index of a sharded one. 
 
    * For the legacy GMM (``"lgmm"``):
 
@@ -182,7 +182,7 @@ The options that can be specified are described below.
 
 * ``"decoder_options"`` is a dictionary containing the options for the decoder.
 
-   * If you are loading a trained model, ``"decoder_pth_file"`` is the path to the .pth file containing the state dictionary of the decoder.
+   * If you are loading a trained model, ``"decoder_pth_file"`` is the path to the .pth file containing the state dictionary of the decoder, or to the index of a sharded one.
 
    * ``"n_units_hidden_layers"`` is a list of positive integers that specifies the number of units in each hidden layer of the decoder. For example, if ``"n_units_hidden_layers"`` is set to ``[128, 64]``, then the decoder will have two hidden layers, with 128 units in the first hidden layer and 64 units in the second hidden layer.
 

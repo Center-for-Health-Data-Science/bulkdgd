@@ -10,5 +10,6 @@
    core/core.metrics
    core/core.outputmodules
    core/core.priors
+   core/core.pthio
    core/core.representations
    core/core.models

@@ -182,7 +182,11 @@ entry_points = \
 
          # Train the model.
          "bulkdgd_train = " \
-         f"{name}.execs.bulkdgd_train:entry_point"],
+         f"{name}.execs.bulkdgd_train:entry_point",
+
+         # Write parameters as shards or as a single file.
+         "bulkdgd_shard_parameters = " \
+         f"{name}.execs.bulkdgd_shard_parameters:entry_point"],
     }
 
 # Set any required dependencies.

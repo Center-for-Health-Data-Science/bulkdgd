@@ -65,6 +65,7 @@ from .. import (
     latents,
     metrics,
     outputmodules,
+    pthio,
     representations,
     rowlbfgs,
     warmstart,
@@ -666,7 +667,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
             The module.
 
         pth_file : :class:`str`
-            The PyTorch file to load the parameters from.
+            The PyTorch file, or sharded index, to load the parameters
+            from.
 
         device : :class:`str`
             The device to load the parameters onto.
@@ -677,9 +679,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
             # Load the parameters.
             mod.load_state_dict(
-                torch.load(pth_file,
-                           weights_only = True,
-                           map_location = device))
+                pthio.load_state_dict(file = pth_file,
+                                      map_location = device))
 
         # If something went wrong
         except Exception as e:
@@ -5081,7 +5082,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
             epoch: int,
             genes_names: Optional[list[str]] = None,
             pathways: Optional[dict[str, list[str]]] = None,
-            pathways_names: Optional[list[str]] = None) -> None:
+            pathways_names: Optional[list[str]] = None,
+            max_shard_size: Optional[int] = None) -> None:
         """Save optional outputs during training, according to the
         provided configuration.
 
@@ -5122,6 +5124,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
         pathways_names : :class:`list` of :class:`str`, optional
             The names of the pathways, needed to save per-pathway
             saliency maps.
+
+        max_shard_size : :class:`int`, optional
+            The largest size, in bytes, of the tensors in one file of
+            the model's parameters.
         """
 
         # Get the configuration for the representations to save at each
@@ -5264,7 +5270,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 epoch = epoch,
                 decoder = self.decoder,
                 latent = self.latent,
-                save_dir = save_model_epoch_dir)
+                save_dir = save_model_epoch_dir,
+                max_shard_size = max_shard_size)
 
         #-------------------------------------------------------------#
 
@@ -5498,6 +5505,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 latent_options = latent_options,
                 representations_options = representations_options,
                 reporting_options = reporting_options,
+                max_shard_size = config_train["max_shard_size"],
                 n_genes = len(genes_names),
                 genes_names = genes_names,
                 pathways = pathways,
@@ -7172,7 +7180,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 epoch = epoch,
                 genes_names = state.genes_names,
                 pathways = state.pathways,
-                pathways_names = state.pathways_names)
+                pathways_names = state.pathways_names,
+                max_shard_size = state.max_shard_size)
 
             # If the training stops early
             if self._check_early_stopping(state = state,
@@ -7921,7 +7930,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
     def _fit_final_gmm(self,
                        reps_train: torch.Tensor,
                        config_final: dict[str, object],
-                       gmm_final_pth_file: str) -> None:
+                       gmm_final_pth_file: str,
+                       max_shard_size: Optional[int] = None) -> None:
         """Fit the Gaussian mixture model that describes the latent
         space after training, and save it.
 
@@ -7937,6 +7947,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
         gmm_final_pth_file : :class:`str`
             The path where the final Gaussian mixture model's
             parameters will be saved.
+
+        max_shard_size : :class:`int`, optional
+            The largest size, in bytes, of the tensors in one file of
+            the mixture's parameters.
         """
 
         # Copy the options for the final mixture.
@@ -7955,7 +7969,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         # Save the final mixture's parameters to its own file.
         self._latent_final.save(\
-            _internals.uniquify_file_path(gmm_final_pth_file))
+            file = _internals.uniquify_file_path(gmm_final_pth_file),
+            max_shard_size = max_shard_size)
 
         # Inform the user that the parameters were saved.
         logger.info(
@@ -8091,7 +8106,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
             ``config_model_new`` (the YAML file the new model's
             configuration is written to), ``dec_pth_file`` (optional,
             the trained decoder's parameters, by default the model's
-            own), and ``gmm_options`` (``covariance_type``, required;
+            own), ``max_shard_size`` (optional, the largest size, in
+            bytes, of the tensors in one file of the mixture), and
+            ``gmm_options`` (``covariance_type``, required;
             ``shrinkage``, non-zero for ``"full"`` covariances;
             ``reg_covar``; ``fit``, either ``"covariance_only"``
             (default, keeping the prior's means and weights) or
@@ -8158,7 +8175,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
             exist_ok = True)
 
         # Write the fitted mixture's parameters.
-        gmm_new.save(gmm_new_pth_file)
+        gmm_new.save(\
+            file = gmm_new_pth_file,
+            max_shard_size = config_fit.get("max_shard_size"))
 
         #-------------------------------------------------------------#
 
@@ -8266,7 +8285,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
             latent space, reused unchanged), ``dec_pth_file`` (the
             decoder to prune), ``dec_pruned_pth_file`` and
             ``config_model_pruned`` (where the results are written),
-            and optional ``pruning_options``: ``rel_tol`` (the
+            ``max_shard_size`` (optional, the largest size, in bytes,
+            of the tensors in one file of the pruned decoder), and
+            optional ``pruning_options``: ``rel_tol`` (the
             footprint threshold, default ``1e-7``),
             ``verification_tol`` (the maximum relative error against
             the unpruned decoder, default ``1e-4``),
@@ -8335,7 +8356,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         # Load its trained parameters.
         dec_full.load_state_dict(
-            torch.load(dec_pth_file, map_location = self.device))
+            pthio.load_state_dict(file = dec_pth_file,
+                                  map_location = self.device))
 
         # Get the device and the precision of the decoder's parameters.
         dev = next(dec_full.parameters()).device
@@ -8571,7 +8593,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
         os.makedirs(dec_pruned_dir, exist_ok = True)
 
         # Write the pruned decoder's parameters.
-        torch.save(dec_pruned.state_dict(), dec_pruned_pth_file)
+        pthio.save_state_dict(\
+            state_dict = dec_pruned.state_dict(),
+            file = dec_pruned_pth_file,
+            max_shard_size = config_prune.get("max_shard_size"))
 
         # Build the pruned model's configuration.
         pruned_config = \
@@ -9068,8 +9093,13 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
+        # Get the largest size of the tensors in one parameter file.
+        max_shard_size = config_train["max_shard_size"]
+
         # Save the GMM's parameters.
-        self.latent.save(_internals.uniquify_file_path(gmm_pth_file))
+        self.latent.save(\
+            file = _internals.uniquify_file_path(gmm_pth_file),
+            max_shard_size = max_shard_size)
 
         # Inform the user that the parameters were saved.
         info_msg = \
@@ -9087,13 +9117,16 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 reps_train = reps[0],
                 config_final = \
                     config_train.get("gmm_final_training_options", {}),
-                gmm_final_pth_file = gmm_final_pth_file)
+                gmm_final_pth_file = gmm_final_pth_file,
+                max_shard_size = max_shard_size)
 
         #-------------------------------------------------------------#
 
         # Save the decoder's parameters.
-        torch.save(self.decoder.state_dict(),
-                   _internals.uniquify_file_path(dec_pth_file))
+        pthio.save_state_dict(\
+            state_dict = self.decoder.state_dict(),
+            file = _internals.uniquify_file_path(dec_pth_file),
+            max_shard_size = max_shard_size)
 
         # Inform the user that the parameters were saved.
         info_msg = \

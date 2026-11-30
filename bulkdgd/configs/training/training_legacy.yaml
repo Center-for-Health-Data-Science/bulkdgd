@@ -187,3 +187,13 @@ representations_training_options:
     #
     # Type: list of float.
     betas: [0.5, 0.9]
+
+
+#######################################################################
+
+
+# Set the largest size, in bytes, of the tensors in one parameter
+# file. A larger state is saved as several files and an index.
+#
+# Type: int or null.
+max_shard_size: null

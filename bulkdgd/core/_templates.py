@@ -2126,6 +2126,14 @@ CONFIG_TRAIN = {
             "message": "must be a positive integer",
             "default": 10},
         },
+
+    # The largest size, in bytes, of the tensors in one parameter file.
+    "max_shard_size" : {
+        "type": (int, type(None)),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": None,
+        },
     }
 
 

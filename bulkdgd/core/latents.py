@@ -67,7 +67,7 @@ import torch.nn as nn
 import tgmm
 
 # Import from 'bulkdgd'.
-from . import priors
+from . import priors, pthio
 
 
 #######################################################################
@@ -1451,18 +1451,24 @@ class GaussianMixtureModelLegacy(nn.Module):
 
 
     def save(self,
-             file: str) -> None:
+             file: str,
+             max_shard_size: Optional[int] = None) -> None:
         """Save the GMM parameters to a .pth file.
 
         Parameters
         ----------
         file : :class:`str`
             The .pth file where to save the model parameters.
+
+        max_shard_size : :class:`int`, optional
+            The largest size, in bytes, of the tensors in one file. A
+            larger state is saved as several files and an index.
         """
 
         # Save the module state dictionary to the specified file.
-        torch.save(self.state_dict(),
-                   file)
+        pthio.save_state_dict(state_dict = self.state_dict(),
+                              file = file,
+                              max_shard_size = max_shard_size)
 
 
 class GaussianMixtureModelTGMM(tgmm.GaussianMixture):
@@ -2067,18 +2073,24 @@ class GaussianMixtureModelTGMM(tgmm.GaussianMixture):
 
 
     def save(self,
-             file):
+             file,
+             max_shard_size = None):
         """Save the model's parameters to a .pth file.
 
         Parameters
         ----------
         file : :class:`str`
             The .pth file where to save the model parameters.
+
+        max_shard_size : :class:`int`, optional
+            The largest size, in bytes, of the tensors in one file. A
+            larger state is saved as several files and an index.
         """
 
         # Save the state dictionary to the specified file.
-        torch.save(self.state_dict(),
-                   file)
+        pthio.save_state_dict(state_dict = self.state_dict(),
+                              file = file,
+                              max_shard_size = max_shard_size)
 
 
 #######################################################################

@@ -41,7 +41,7 @@ from torch.utils.data import DataLoader
 
 # Import from 'bulkdgd'.
 from bulkdgd import _internals, defaults
-from . import _templates, dataclasses, latents, representations
+from . import _templates, dataclasses, latents, pthio, representations
 
 
 ########################## PRIVATE FUNCTIONS ##########################
@@ -1961,7 +1961,8 @@ def save_latent_means_epoch(epoch: int,
 def save_model_epoch(epoch: int,
                      decoder: "decoders.Decoder",
                      latent: "latents.LatentSpaceBase",
-                     save_dir: Optional[str] = None) -> None:
+                     save_dir: Optional[str] = None,
+                     max_shard_size: Optional[int] = None) -> None:
     """Save the decoder's weights and the latent space's parameters at
     the end of a given epoch.
 
@@ -1979,6 +1980,10 @@ def save_model_epoch(epoch: int,
     save_dir : :class:`str`, optional
         The directory where to save them. If not provided, the current
         working directory is used.
+
+    max_shard_size : :class:`int`, optional
+        The largest size, in bytes, of the tensors in one file. A
+        larger state is saved as several files and an index.
     """
 
     # Get the directory where to save the model.
@@ -1992,12 +1997,16 @@ def save_model_epoch(epoch: int,
     #-----------------------------------------------------------------#
 
     # Save the decoder's weights.
-    torch.save(decoder.state_dict(),
-               os.path.join(save_dir, f"dec_{epoch}.pth"))
+    pthio.save_state_dict(
+        state_dict = decoder.state_dict(),
+        file = os.path.join(save_dir, f"dec_{epoch}.pth"),
+        max_shard_size = max_shard_size)
 
     # Save the latent space's parameters.
-    torch.save(latent.state_dict(),
-               os.path.join(save_dir, f"gmm_{epoch}.pth"))
+    pthio.save_state_dict(
+        state_dict = latent.state_dict(),
+        file = os.path.join(save_dir, f"gmm_{epoch}.pth"),
+        max_shard_size = max_shard_size)
 
 
 def save_genes_saliency_maps_epoch(

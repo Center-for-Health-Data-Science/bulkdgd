@@ -13,6 +13,7 @@ Command-line interface
    bulkdgd_dea
    bulkdgd_reduction
    bulkdgd_train
+   bulkdgd_shard_parameters
 
 
 bulkdgd is an importable Python package.
@@ -36,3 +37,5 @@ The interface consists of executables installed together with the package:
 * :doc:`bulkdgd_find_probdens <bulkdgd_find_probdens>` finds, for a given set of representations, the probability density of each representation for each component of the Gaussian mixture model that defines the bulkdgd model's latent space.
 
 * :doc:`bulkdgd_train <bulkdgd_train>` trains the model.
+
+* :doc:`bulkdgd_shard_parameters <bulkdgd_shard_parameters>` writes a model's parameters as shards and an index, or as a single file.
