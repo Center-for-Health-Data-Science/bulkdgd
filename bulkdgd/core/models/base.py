@@ -732,6 +732,42 @@ class BulkDGDBase(nn.Module, abc.ABC):
             torch.set_default_dtype(previous)
 
 
+    @contextlib.contextmanager
+    def _parameters_without_gradients(self):
+        """Stop the model's parameters tracking gradients for the
+        duration of a block.
+
+        Returns
+        -------
+        context : :class:`contextlib.AbstractContextManager`
+            A context manager letting the parameters track gradients
+            again on exit.
+        """
+
+        # Get the parameters tracking gradients.
+        params = [p for p in self.parameters() if p.requires_grad]
+
+        # For each of them
+        for p in params:
+
+            # Stop it tracking gradients.
+            p.requires_grad_(False)
+
+        # Run the block.
+        try:
+
+            yield
+
+        # Afterwards
+        finally:
+
+            # For each of them
+            for p in params:
+
+                # Let it track gradients again.
+                p.requires_grad_(True)
+
+
     @staticmethod
     def _load_genes_list(genes_list_file: str) -> list[str]:
         """Load a list of newline-separated genes from a plain text
@@ -7062,12 +7098,16 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
-        # Get the representations, predicted means, r-values (if any),
-        # and time data.
-        rep, pred_means, pred_r_values, time_opt = \
-            opt_method(dataset = dataset,
-                       config = config_rep,
-                       genes_mask = genes_mask)
+        # With the model's parameters not tracking gradients (the
+        # search updates only the representations)
+        with self._parameters_without_gradients():
+
+            # Get the representations, predicted means, r-values (if
+            # any), and time data.
+            rep, pred_means, pred_r_values, time_opt = \
+                opt_method(dataset = dataset,
+                           config = config_rep,
+                           genes_mask = genes_mask)
 
         #-------------------------------------------------------------#
 
