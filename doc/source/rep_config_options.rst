@@ -39,7 +39,7 @@ After the run, these are available on the model as ``multiseed_results``, a dict
    GTEX-1117F-0226-SM-5GZZ7.1          100322.87         97806.77         105977.95         100584.39
    GTEX-1117F-1326-SM-5EGHH.1           97275.88         92556.16          91213.52          90363.78
 
-``loss_opt1_seed<N>`` is the total loss of the candidate that won seed *N*'s selection, as of the last epoch of the first optimization. ``loss_opt2_seed<N>`` is the same representation's loss after the second optimization.
+``loss_opt1_seed<N>`` is the total loss of the candidate that won seed *N*'s selection, as of the end of the first optimization. ``loss_opt2_seed<N>`` is the same representation's loss after the second optimization.
 
 The method returns the **first** seed's representations, predicted means and r-values.
 

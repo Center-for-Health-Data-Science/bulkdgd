@@ -10,8 +10,14 @@ from bulkdgd.core.models import BulkDGD
 
 class _Stub:
 
-    """A linear stand-in for a model, recording its batch sizes.
+    """A linear stand-in for a model, recording its batch sizes and
+    its selection details.
     """
+
+    # Borrow the model's methods the refinement calls.
+    _get_search_spec = BulkDGD._get_search_spec
+    _rows_objective = BulkDGD._rows_objective
+    _get_lbfgs_selection_details = BulkDGD._get_lbfgs_selection_details
 
     def __init__(self):
         """Initialize the stand-in.
@@ -36,9 +42,26 @@ class _Stub:
         # Initialize the batch sizes seen.
         self.sizes = []
 
-        # Set an output module without dispersion regularization.
+        # Set an output module of four genes.
         self.decoder = SimpleNamespace(nb = SimpleNamespace(
-            dispersion_regularization = lambda **kwargs: 0.0))
+            output_dim = 4))
+
+        # Set two latent components' means.
+        means = torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]],
+                             dtype = torch.float64)
+
+        # Set a latent space scoring the candidates under each
+        # component.
+        self.latent = SimpleNamespace(
+            n_components = 2,
+            dim = 3,
+            _get_log_prob_comp = \
+                lambda z: -((z[:, None, :] - means) ** 2).sum(-1))
+
+        # Record the selection details, with no second optimization.
+        self._keep_selection_details = True
+        self._selection_details = []
+        self._settled_in = None
 
     def _get_candidates_recon_loss(self,
                                    spec,
@@ -281,3 +304,100 @@ def test_mean_reduction_averages_over_the_genes():
     # Check the reconstruction parts (four genes).
     assert torch.allclose((loss_sum - latent) / 4,
                           loss_mean - latent)
+
+
+def test_refined_candidates_keep_their_selection_details():
+    """Check the selection details of candidates refined with their
+    own L-BFGS against their final losses.
+
+    Returns
+    -------
+    None
+    """
+
+    # Get the stand-in.
+    stub = _Stub()
+
+    # Get a seeded generator.
+    gen = torch.Generator().manual_seed(17)
+
+    # Draw two samples' counts.
+    dataset = SimpleNamespace(
+        data_exp = torch.randn(2,
+                               4,
+                               generator = gen,
+                               dtype = torch.float64),
+        mean_exp = torch.ones(2,
+                              dtype = torch.float64))
+
+    # Draw their four candidates each.
+    rep = torch.randn(8,
+                      3,
+                      generator = gen,
+                      dtype = torch.float64)
+
+    # Set the L-BFGS's options (three rows a batch, so some padding).
+    options = {"iterations" : 20,
+               "history_size" : 5,
+               "lr" : 1.0,
+               "c1" : 1e-4,
+               "shrink" : 0.5,
+               "max_ls" : 20,
+               "tolerance_grad" : 1e-9,
+               "tolerance_change" : 0.0,
+               "rows_per_batch" : 3}
+
+    # Refine the candidates.
+    rep_ref, scores, _ = BulkDGD._refine_candidates(\
+        stub,
+        dataset = dataset,
+        data_loader = SimpleNamespace(dataset = range(2),
+                                      batch_size = 1),
+        rep = rep,
+        n_cand = 4,
+        options = options,
+        loss_reduction_type = "sum",
+        latent_lambda = 1.0,
+        genes_mask = None,
+        contamination = 0.0,
+        contamination_r = 0.05,
+        opt_num = 1,
+        first_epoch = 11)
+
+    # Check that one entry was recorded, and get it.
+    assert len(stub._selection_details) == 1
+    details = stub._selection_details[0]
+
+    # Check the losses, their parts and the winners.
+    assert torch.equal(details["total_loss"],
+                       scores)
+    assert torch.allclose(details["latent_loss"],
+                          0.5 * (rep_ref ** 2).sum(-1).view(2,
+                                                            4))
+    assert torch.allclose(details["recon_loss"] \
+                          + details["latent_loss"],
+                          scores)
+    assert torch.equal(details["winner"],
+                       scores.argmin(dim = 1))
+
+    # Check the components the candidates started and ended in.
+    assert torch.equal(details["born_in"],
+                       torch.tensor([[0, 1, 0, 1], [0, 1, 0, 1]]))
+    assert torch.equal(
+        details["arrived_in"],
+        stub.latent._get_log_prob_comp(rep_ref).argmax(\
+            dim = 1).view(2,
+                          4))
+
+    # Get the details' table.
+    df = BulkDGD.get_selection_details(stub,
+                                       samples_names = ["a", "b"])
+
+    # Get its winners' rows.
+    winners = df[df["is_winner"]].set_index("sample")
+
+    # Check one winner per sample, with the lowest loss.
+    assert len(df) == 8
+    assert winners.index.tolist() == ["a", "b"]
+    assert winners["total_loss"].tolist() == \
+        scores.min(dim = 1).values.tolist()

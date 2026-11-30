@@ -2717,21 +2717,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     if spec.genes_mask is not None else None)
 
             # Get the reconstruction loss per gene.
-            recon_loss, pred_means, pred_log_r_values = \
+            recon_loss, _, _ = \
                 self._get_candidates_recon_loss(spec = spec,
                                                 batch = batch,
                                                 z = zb)
-
-            # If the output module regularizes the dispersion
-            if self.decoder.nb.dispersion_regularization(
-                    pred_means = pred_means,
-                    pred_log_r_values = pred_log_r_values,
-                    reduction = "sum"):
-
-                # Raise an error (it has no per-row form here).
-                raise ValueError(
-                    "Each candidate's own L-BFGS does not support "
-                    "dispersion regularization.")
 
             # Get each row's reconstruction loss, summed or averaged
             # over the genes as in the selection.
@@ -2890,12 +2879,113 @@ class BulkDGDBase(nn.Module, abc.ABC):
             f"{float(steps.double().median()):.0f} L-BFGS steps "
             f"({sum(r[2] for r in record)} row evaluations).")
 
-        # Return the candidates, their losses (a row per sample) and
-        # the timing.
-        return rep_ref, \
-            scores.view(-1,
-                        n_cand).cpu(), \
-            time_opt
+        # Get the candidates' losses, a row per sample, on the CPU.
+        scores = scores.view(-1,
+                             n_cand).cpu()
+
+        # If the selection details should be kept
+        if self._keep_selection_details:
+
+            # Keep them, from the candidates' final losses.
+            self._selection_details.append(
+                self._get_lbfgs_selection_details(\
+                    rep = rep_ref,
+                    scores = scores,
+                    latent_lambda = latent_lambda,
+                    rows_per_batch = rows_per_batch))
+
+        # Return the candidates, their losses and the timing.
+        return rep_ref, scores, time_opt
+
+
+    def _get_lbfgs_selection_details(
+            self,
+            rep: torch.Tensor,
+            scores: torch.Tensor,
+            latent_lambda: Optional[float],
+            rows_per_batch: int) -> dict[str, torch.Tensor]:
+        """Get the selection details of candidates refined with their
+        own L-BFGS, from their final losses.
+
+        Parameters
+        ----------
+        rep : :class:`torch.Tensor`
+            The refined candidates, shaped (samples * candidates,
+            dim).
+
+        scores : :class:`torch.Tensor`
+            Their final losses, shaped (samples, candidates).
+
+        latent_lambda : :class:`float` or :obj:`None`
+            The weight of the latent loss term in the total loss.
+
+        rows_per_batch : :class:`int`
+            The rows decoded together in the L-BFGS's evaluations.
+
+        Returns
+        -------
+        details : :class:`dict`
+            The details, keyed as those of the selection.
+        """
+
+        # Get the number of samples and of candidates per sample.
+        n_samples, n_cand = scores.shape
+
+        # Initialize the batches' latent losses and components.
+        latent_loss = []
+        arrived = []
+
+        # Without tracking gradients
+        with torch.no_grad():
+
+            # For each batch of rows
+            for start in range(0,
+                               len(rep),
+                               rows_per_batch):
+
+                # Get the batch's rows.
+                zb = rep[start:start + rows_per_batch]
+
+                # Get the number of rows that are not padding.
+                n_rows = len(zb)
+
+                # Pad a short batch as the L-BFGS's evaluations do.
+                pad = [0] * (rows_per_batch - n_rows)
+                zb = torch.cat([zb, zb[pad]])
+
+                # Get the rows' latent losses, without the padding.
+                latent_loss.append(
+                    self._get_latent_loss(\
+                        z = zb,
+                        reduction = None,
+                        latent_lambda = latent_lambda)[:n_rows])
+
+                # Get the component each row ended in, without the
+                # padding.
+                arrived.append(
+                    self.latent._get_log_prob_comp(zb).argmax(\
+                        dim = 1)[:n_rows])
+
+        # Get the latent losses, a row per sample, on the CPU.
+        latent_loss = torch.cat(latent_loss).cpu().view(n_samples,
+                                                        n_cand)
+
+        # Get the component each candidate started in (candidates are
+        # laid out as (sample, rep, comp)).
+        born = torch.arange(n_cand) % self.latent.n_components
+
+        # Return the details, with the reconstruction loss as the total
+        # minus the latent loss.
+        return \
+            {"samples_ixs" : torch.arange(n_samples),
+             "total_loss" : scores.clone(),
+             "recon_loss" : scores - latent_loss,
+             "latent_loss" : latent_loss,
+             "born_in" : born.unsqueeze(0).expand(n_samples,
+                                                  -1).clone(),
+             "arrived_in" : torch.cat(arrived).cpu().view(n_samples,
+                                                          n_cand),
+             "winner" : scores.argmin(dim = 1)}
 
 
     def _draw_rep_init(self,
