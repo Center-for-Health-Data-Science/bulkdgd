@@ -201,6 +201,18 @@ scheme_options:
       # Type: list of float.
       betas: [0.9, 0.999]
 
+    # Set each candidate's own L-BFGS, run after the epochs.
+    #
+    # Type: dict.
+    #candidate_lbfgs:
+    #  # The maximum number of iterations.
+    #  iterations: 100
+    #  # The number of past updates each candidate keeps.
+    #  history_size: 10
+    #  # The candidates decoded together (null: as many as in a batch
+    #  # of the data loader).
+    #  rows_per_batch: null
+
   #-------------------------------------------------------------------#
 
   # Set the options for the second optimization round.
@@ -247,3 +259,8 @@ scheme_options:
       #
       # Type: list of float.
       betas: [0.9, 0.999]
+
+    # Set the samples decoded together (null: as in the data loader).
+    #
+    # Type: int.
+    #rows_per_batch: null

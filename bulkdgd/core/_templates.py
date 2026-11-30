@@ -1753,6 +1753,104 @@ _REP_OPTIMIZATION = {
 #---------------------------------------------------------------------#
 
 
+# Set the template for the options of each candidate's own L-BFGS,
+# run after the first optimization's epochs.
+_REP_CANDIDATE_LBFGS = {
+
+    # The section is optional.
+    "__optional__" : True,
+
+    # The maximum number of iterations.
+    "iterations" : {
+        "type": (int,),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": 100,
+        },
+
+    # The number of past pairs each candidate keeps.
+    "history_size" : {
+        "type": (int,),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": 10,
+        },
+
+    # The step size tried first.
+    "lr" : {
+        "type": (float, int),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive number",
+        "default": 1.0,
+        },
+
+    # The Armijo condition's constant.
+    "c1" : {
+        "type": (float, int),
+        "condition": lambda v: 0 < v < 1,
+        "message": "must be in (0, 1)",
+        "default": 1e-4,
+        },
+
+    # The factor a rejected step size is multiplied by.
+    "shrink" : {
+        "type": (float, int),
+        "condition": lambda v: 0 < v < 1,
+        "message": "must be in (0, 1)",
+        "default": 0.5,
+        },
+
+    # The maximum number of step sizes tried per iteration.
+    "max_ls" : {
+        "type": (int,),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": 20,
+        },
+
+    # The largest gradient entry below which a candidate stops.
+    "tolerance_grad" : {
+        "type": (float, int),
+        "condition": lambda v: v >= 0,
+        "message": "must be a non-negative number",
+        "default": 1e-7,
+        },
+
+    # The fall of the loss below which a candidate stops.
+    "tolerance_change" : {
+        "type": (float, int),
+        "condition": lambda v: v >= 0,
+        "message": "must be a non-negative number",
+        "default": 1e-9,
+        },
+
+    # The candidates decoded together, a short batch padded (null: as
+    # many as in a batch of the data loader).
+    "rows_per_batch" : {
+        "type": (int, type(None)),
+        "condition": lambda v: v is None or v > 0,
+        "message": "must be a positive integer, or null",
+        "default": None,
+        },
+    }
+
+
+#---------------------------------------------------------------------#
+
+
+# Set the template for the samples decoded together in the second
+# optimization (null: as in the data loader).
+_REP_ROWS_PER_BATCH = {
+    "type": (int, type(None)),
+    "condition": lambda v: v is None or v > 0,
+    "message": "must be a positive integer, or null",
+    "default": None,
+    }
+
+
+#---------------------------------------------------------------------#
+
+
 # Set the template for the options of the 'two_opt' scheme in the
 # representations configuration, for the 'lgmm' latent type.
 _REP_TWO_OPT_LGMM = {
@@ -1801,10 +1899,15 @@ _REP_TWO_OPT_LGMM = {
             d = _REP_OPTIMIZATION,
             paths2values = \
                 {("epochs",
-                  "default") : 10}),
+                  "default") : 10,
+                 ("candidate_lbfgs",) : _REP_CANDIDATE_LBFGS}),
 
     # The options for the second optimization of the representations.
-    "optimization_2" : _REP_OPTIMIZATION,
+    "optimization_2" : \
+        _override_items(
+            d = _REP_OPTIMIZATION,
+            paths2values = \
+                {("rows_per_batch",) : _REP_ROWS_PER_BATCH}),
 
     }
 
@@ -1871,7 +1974,8 @@ _REP_TWO_OPT_TGMM = {
             d = _REP_OPTIMIZATION,
             paths2values = \
                 {("epochs",
-                  "default") : 300}),
+                  "default") : 300,
+                 ("candidate_lbfgs",) : _REP_CANDIDATE_LBFGS}),
 
     # The options for the second optimization of the representations.
     "optimization_2" : \
@@ -1879,7 +1983,8 @@ _REP_TWO_OPT_TGMM = {
             d = _REP_OPTIMIZATION,
             paths2values = \
                 {("epochs",
-                  "default") : 500}),
+                  "default") : 500,
+                 ("rows_per_batch",) : _REP_ROWS_PER_BATCH}),
 
     }
 

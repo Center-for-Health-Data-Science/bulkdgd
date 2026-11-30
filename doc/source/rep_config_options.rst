@@ -228,7 +228,29 @@ The options that can be specified are described below.
 
             Each round is annealed over its own epochs and is configured separately.
 
-      * ``"optimization_2"`` is a dictionary of options for the second optimization round. It has the same structure as ``"optimization_1"`` but with ``"epochs"`` defaulting to ``50``.
+         * ``"candidate_lbfgs"`` is an optional dictionary that, after the epochs, refines every candidate with its own L-BFGS (its own curvature history and backtracking Armijo line search) and picks each sample's candidate with the lowest loss. It is absent by default. It can contain:
+
+            * ``"iterations"`` is the maximum number of iterations. This is a positive integer that defaults to ``100``.
+
+            * ``"history_size"`` is the number of past updates each candidate keeps. This is a positive integer that defaults to ``10``.
+
+            * ``"lr"`` is the step size tried first (times one over the gradient's L1 norm, at most one, for a candidate without history). This is a positive float that defaults to ``1.0``.
+
+            * ``"c1"`` is the constant of the Armijo condition. This is a float in (0, 1) that defaults to ``1e-4``.
+
+            * ``"shrink"`` is the factor a rejected step size is multiplied by. This is a float in (0, 1) that defaults to ``0.5``.
+
+            * ``"max_ls"`` is the maximum number of step sizes tried per iteration. A candidate with none accepted stops. This is a positive integer that defaults to ``20``.
+
+            * ``"tolerance_grad"`` is the largest gradient entry below which a candidate stops. This is a non-negative float that defaults to ``1e-7``.
+
+            * ``"tolerance_change"`` is the fall of the loss below which a candidate stops. This is a non-negative float that defaults to ``1e-9``.
+
+            * ``"rows_per_batch"`` is the number of candidates decoded together. A short batch is padded to this size with copies of its first candidate, which are then dropped. ``None``, the default, decodes as many candidates as a batch of the data loader holds.
+
+      * ``"optimization_2"`` is a dictionary of options for the second optimization round. It has the same structure as ``"optimization_1"``, without ``"candidate_lbfgs"``, with ``"epochs"`` defaulting to ``50`` and one more option:
+
+         * ``"rows_per_batch"`` is the number of samples decoded together in each batch. ``None``, the default, uses the data loader's batch size.
 
    * For the ``two_opt`` scheme with TorchGMM (``"tgmm"``):
 
@@ -308,7 +330,29 @@ The options that can be specified are described below.
 
             Each round is annealed over its own epochs and is configured separately.
 
+         * ``"candidate_lbfgs"`` is an optional dictionary that, after the epochs, refines every candidate with its own L-BFGS (its own curvature history and backtracking Armijo line search) and picks each sample's candidate with the lowest loss. It is absent by default. It can contain:
+
+            * ``"iterations"`` is the maximum number of iterations. This is a positive integer that defaults to ``100``.
+
+            * ``"history_size"`` is the number of past updates each candidate keeps. This is a positive integer that defaults to ``10``.
+
+            * ``"lr"`` is the step size tried first (times one over the gradient's L1 norm, at most one, for a candidate without history). This is a positive float that defaults to ``1.0``.
+
+            * ``"c1"`` is the constant of the Armijo condition. This is a float in (0, 1) that defaults to ``1e-4``.
+
+            * ``"shrink"`` is the factor a rejected step size is multiplied by. This is a float in (0, 1) that defaults to ``0.5``.
+
+            * ``"max_ls"`` is the maximum number of step sizes tried per iteration. A candidate with none accepted stops. This is a positive integer that defaults to ``20``.
+
+            * ``"tolerance_grad"`` is the largest gradient entry below which a candidate stops. This is a non-negative float that defaults to ``1e-7``.
+
+            * ``"tolerance_change"`` is the fall of the loss below which a candidate stops. This is a non-negative float that defaults to ``1e-9``.
+
+            * ``"rows_per_batch"`` is the number of candidates decoded together. A short batch is padded to this size with copies of its first candidate, which are then dropped. ``None``, the default, decodes as many candidates as a batch of the data loader holds.
+
       * ``"optimization_2"`` is a dictionary of options for the second
         optimization round. It has the same structure as
-        ``"optimization_1"`` but with ``"epochs"`` defaulting to
-        ``500``.
+        ``"optimization_1"``, without ``"candidate_lbfgs"``, with
+        ``"epochs"`` defaulting to ``500`` and one more option:
+
+         * ``"rows_per_batch"`` is the number of samples decoded together in each batch. ``None``, the default, uses the data loader's batch size.

@@ -66,6 +66,7 @@ from .. import (
     metrics,
     outputmodules,
     representations,
+    rowlbfgs,
     warmstart,
     _util)
 
@@ -2638,6 +2639,265 @@ class BulkDGDBase(nn.Module, abc.ABC):
         return best_reps
 
 
+    def _rows_objective(self,
+                        z: torch.Tensor,
+                        rows: torch.Tensor,
+                        data: SimpleNamespace,
+                        spec: SimpleNamespace,
+                        row_samples: torch.Tensor,
+                        rows_per_batch: int) -> \
+                            tuple[torch.Tensor, torch.Tensor]:
+        """Get some candidates' (rows') losses under a search's
+        objective, and their gradients.
+
+        Parameters
+        ----------
+        z : :class:`torch.Tensor`
+            The rows' candidates, shaped (rows, dim).
+
+        rows : :class:`torch.Tensor`
+            The rows' indexes.
+
+        data : :class:`types.SimpleNamespace`
+            The samples' counts and scaling factors, on the device.
+
+        spec : :class:`types.SimpleNamespace`
+            The search's shared settings, one candidate a row.
+
+        row_samples : :class:`torch.Tensor`
+            Every row's sample.
+
+        rows_per_batch : :class:`int`
+            The rows decoded together (a short batch is padded to
+            this size).
+
+        Returns
+        -------
+        loss : :class:`torch.Tensor`
+            The rows' losses, shaped (rows,).
+
+        grad : :class:`torch.Tensor`
+            Their gradients, shaped (rows, dim).
+        """
+
+        # Get the rows' samples.
+        samples = row_samples[rows.cpu()]
+
+        # Initialize the batches' losses and gradients.
+        losses = []
+        grads = []
+
+        # For each batch of rows
+        for start in range(0,
+                           len(z),
+                           rows_per_batch):
+
+            # Get the batch's rows and their samples.
+            zb = z[start:start + rows_per_batch].detach()
+            sb = samples[start:start + rows_per_batch]
+
+            # Get the number of rows that are not padding.
+            n_rows = len(zb)
+
+            # Pad a short batch with copies of its first row (a fixed
+            # batch size keeps each row's numbers fixed).
+            pad = [0] * (rows_per_batch - n_rows)
+            zb = torch.cat([zb, zb[pad]]).requires_grad_(True)
+            sb = torch.cat([sb, sb[pad]]).to(self.device)
+
+            # Get the batch's data, with the mask, if any, shaped to
+            # broadcast over the loss.
+            batch = SimpleNamespace(
+                exp = data.exp[sb],
+                mean_exp = data.mean_exp[sb],
+                ixs = None,
+                n = len(zb),
+                mask = \
+                    spec.genes_mask[sb].unsqueeze(1).unsqueeze(1)
+                    if spec.genes_mask is not None else None)
+
+            # Get the reconstruction loss per gene.
+            recon_loss, pred_means, pred_log_r_values = \
+                self._get_candidates_recon_loss(spec = spec,
+                                                batch = batch,
+                                                z = zb)
+
+            # If the output module regularizes the dispersion
+            if self.decoder.nb.dispersion_regularization(
+                    pred_means = pred_means,
+                    pred_log_r_values = pred_log_r_values,
+                    reduction = "sum"):
+
+                # Raise an error (it has no per-row form here).
+                raise ValueError(
+                    "Each candidate's own L-BFGS does not support "
+                    "dispersion regularization.")
+
+            # Get each row's reconstruction loss, summed or averaged
+            # over the genes as in the selection.
+            recon_loss_rows = \
+                recon_loss.sum(-1) \
+                if spec.loss_reduction_type == "sum" \
+                else recon_loss.mean(-1)
+
+            # Get each row's total loss.
+            loss = \
+                recon_loss_rows.view(len(zb)) \
+                + self._get_latent_loss(\
+                    z = zb,
+                    reduction = None,
+                    latent_lambda = spec.latent_lambda)
+
+            # Get each row's gradient (the rows do not interact).
+            grad, = torch.autograd.grad(loss.sum(),
+                                        zb)
+
+            # Keep both, without the padding.
+            losses.append(loss.detach()[:n_rows])
+            grads.append(grad[:n_rows])
+
+        # Return the losses and gradients, in the rows' order.
+        return torch.cat(losses), torch.cat(grads)
+
+
+    def _refine_candidates(self,
+                           dataset: dataclasses.GeneExpressionDataset,
+                           data_loader: torch.utils.data.DataLoader,
+                           rep: torch.Tensor,
+                           n_cand: int,
+                           options: dict[str, object],
+                           loss_reduction_type: str,
+                           latent_lambda: Optional[float],
+                           genes_mask: Optional[torch.Tensor],
+                           contamination: float,
+                           contamination_r: float,
+                           opt_num: int,
+                           first_epoch: int) -> \
+                            tuple[torch.Tensor, torch.Tensor,
+                                  list[tuple]]:
+        """Refine every candidate with its own L-BFGS (its own history
+        and line search).
+
+        Parameters
+        ----------
+        dataset : \
+            :class:`bulkdgd.core.dataclasses.GeneExpressionDataset`
+            The samples.
+
+        data_loader : :class:`torch.utils.data.DataLoader`
+            The samples' data loader.
+
+        rep : :class:`torch.Tensor`
+            The candidates, shaped (samples * candidates, dim).
+
+        n_cand : :class:`int`
+            The number of candidates per sample.
+
+        options : :class:`dict`
+            The L-BFGS options (``candidate_lbfgs``).
+
+        loss_reduction_type : :class:`str`
+            The method to reduce each candidate's loss over the genes.
+
+        latent_lambda : :class:`float` or :obj:`None`
+            The weight of the latent loss term in the total loss.
+
+        genes_mask : :class:`torch.Tensor` or :obj:`None`
+            A 2D mask (samples x genes) of the measured genes.
+
+        contamination : :class:`float`
+            The weight of the negative binomial outlier component in
+            each gene's likelihood.
+
+        contamination_r : :class:`float`
+            The r-value of the outlier component.
+
+        opt_num : :class:`int`
+            The number of the optimization round.
+
+        first_epoch : :class:`int`
+            The epoch number of the first iteration in the timing.
+
+        Returns
+        -------
+        rep : :class:`torch.Tensor`
+            The refined candidates, shaped as ``rep``.
+
+        scores : :class:`torch.Tensor`
+            Their losses, shaped (samples, candidates).
+
+        time_opt : :class:`list`
+            Per-iteration CPU/wall-clock timing.
+        """
+
+        # Get the samples' counts and scaling factors on the device.
+        data = SimpleNamespace(exp = dataset.data_exp.to(self.device),
+                               mean_exp = \
+                                    dataset.mean_exp.to(self.device))
+
+        # Get the search's settings, one candidate a row.
+        spec = \
+            self._get_search_spec(\
+                data_loader = data_loader,
+                n_components = 1,
+                n_rep_per_comp = 1,
+                loss_reduction_type = loss_reduction_type,
+                latent_lambda = latent_lambda,
+                genes_mask = genes_mask,
+                contamination = contamination,
+                contamination_r = contamination_r)
+
+        # Get the rows decoded together (by default, as many as in a
+        # batch of the data loader).
+        rows_per_batch = \
+            options["rows_per_batch"] \
+            or data_loader.batch_size * n_cand
+
+        # Inform the user that the refinement is starting.
+        logger.info(
+            f"Refining the {len(rep)} candidates of optimization "
+            f"number {opt_num}, each with its own L-BFGS...")
+
+        # Refine the candidates (row i is a candidate of sample
+        # i // n_cand).
+        rep_ref, scores, steps, record = \
+            rowlbfgs.minimize_rows(\
+                fun = functools.partial(\
+                    self._rows_objective,
+                    data = data,
+                    spec = spec,
+                    row_samples = torch.arange(len(rep)) // n_cand,
+                    rows_per_batch = rows_per_batch),
+                x0 = rep,
+                iterations = options["iterations"],
+                history_size = options["history_size"],
+                lr = options["lr"],
+                c1 = options["c1"],
+                shrink = options["shrink"],
+                max_ls = options["max_ls"],
+                tolerance_grad = options["tolerance_grad"],
+                tolerance_change = options["tolerance_change"])
+
+        # Get the iterations' CPU and wall clock times, numbered as
+        # epochs after the optimization's.
+        time_opt = \
+            [(opt_num, first_epoch + it - 1, cpu, 0.0, wall, 0.0)
+             for it, _, _, cpu, wall in record]
+
+        # Inform the user about the refinement.
+        logger.info(
+            "The candidates took a median of "
+            f"{float(steps.double().median()):.0f} L-BFGS steps "
+            f"({sum(r[2] for r in record)} row evaluations).")
+
+        # Return the candidates, their losses (a row per sample) and
+        # the timing.
+        return rep_ref, \
+            scores.view(-1,
+                        n_cand).cpu(), \
+            time_opt
+
+
     def _draw_rep_init(self,
                        n_samples: int,
                        n_rep_per_comp: int,
@@ -3473,18 +3733,53 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
-        # Select the best representation for each sample among
-        # those initialized.
-        rep_best = \
-            self._select_best_rep(\
-                data_loader = data_loader,
-                rep_layer = rep_layer_1,
-                n_rep_per_comp = n_rep_per_comp,
-                loss_reduction_type = loss_reduction_type,
-                latent_lambda = latent_lambda,
-                genes_mask = genes_mask,
-                contamination = contamination,
-                contamination_r = contamination_r)
+        # Get the options of each candidate's own L-BFGS, if any.
+        candidate_lbfgs = config_opt_1.get("candidate_lbfgs")
+
+        # If every candidate is refined with its own L-BFGS
+        if candidate_lbfgs:
+
+            # Refine the candidates and get their losses.
+            rep_1, scores_1, time_lbfgs = \
+                self._refine_candidates(\
+                    dataset = dataset,
+                    data_loader = data_loader,
+                    rep = rep_1.detach(),
+                    n_cand = n_rep_per_comp * n_components,
+                    options = candidate_lbfgs,
+                    loss_reduction_type = loss_reduction_type,
+                    latent_lambda = latent_lambda,
+                    genes_mask = genes_mask,
+                    contamination = contamination,
+                    contamination_r = contamination_r,
+                    opt_num = 1,
+                    first_epoch = epochs_1 + 1)
+
+            # Add the refinement's timing.
+            time_1 = time_1 + time_lbfgs
+
+            # Select each sample's candidate with the lowest loss.
+            rep_best = \
+                rep_1.view(n_samples,
+                           -1,
+                           n_dim)[torch.arange(n_samples),
+                                  scores_1.argmin(dim = 1)]
+
+        # Otherwise
+        else:
+
+            # Select the best representation for each sample among
+            # those initialized.
+            rep_best = \
+                self._select_best_rep(\
+                    data_loader = data_loader,
+                    rep_layer = rep_layer_1,
+                    n_rep_per_comp = n_rep_per_comp,
+                    loss_reduction_type = loss_reduction_type,
+                    latent_lambda = latent_lambda,
+                    genes_mask = genes_mask,
+                    contamination = contamination,
+                    contamination_r = contamination_r)
 
         # Create a representation layer containing the best
         # representations found (one representation per sample).
@@ -3501,11 +3796,23 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
+        # Get the samples decoded together in the second optimization
+        # (by default, as in the data loader).
+        rows_per_batch_2 = config_opt_2.get("rows_per_batch")
+
+        # Get the second optimization's data loader.
+        data_loader_2 = \
+            _util.get_data_loader(\
+                dataset = dataset,
+                config = {**data_loader_options,
+                          "batch_size" : rows_per_batch_2}) \
+            if rows_per_batch_2 else data_loader
+
         # Get the optimized representations (one per sample),
         # predicted means and r-values (if any), and time data.
         rep_2, pred_means_2, pred_r_values_2, time_2 = \
             self._optimize_rep(\
-                data_loader = data_loader,
+                data_loader = data_loader_2,
                 rep_layer = rep_layer_best,
                 optimizer = optimizer_2,
                 n_components = 1,

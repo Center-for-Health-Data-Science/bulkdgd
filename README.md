@@ -30,6 +30,7 @@ The trained decoder's parameters (``dec.pth``, too large to distribute on PyPI) 
 * Hidden layers can use leaky ReLU or softplus activations, and training can add noise to the decoder's input.
 * Representations: candidates are drawn per sample, keyed by its ID (``sample_keyed``) or its counts (``count_keyed``), searches can start from several seeds or from a warm start, and outputs are written as Parquet.
 * Representation searches no longer compute gradients for the model's parameters, which they do not update.
+* Representation searches can refine each candidate with its own L-BFGS after the first optimization (``candidate_lbfgs``) and set the second optimization's batch size (``rows_per_batch``).
 * DEA: two-sided equal-tail p-values, a choice of p-value methods, GPU computation, and predicted means scaled as in training.
 * ``bulkdgd_get_recount3`` builds datasets from Recount3 study configurations.
 * ``bulkdgd`` requires ``tgmm`` 0.4.1 or later.
