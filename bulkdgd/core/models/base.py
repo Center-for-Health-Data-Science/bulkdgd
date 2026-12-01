@@ -2148,6 +2148,101 @@ class BulkDGDBase(nn.Module, abc.ABC):
         return means, r_values
 
 
+    def _get_ml_scales(self,
+                       dataset: dataclasses.GeneExpressionDataset,
+                       rep: torch.Tensor,
+                       rows_per_batch: int,
+                       tol: float,
+                       max_iter: int) -> torch.Tensor:
+        """Get each sample's scaling factor maximizing its negative
+        binomial likelihood at its representation, with the decoded
+        profile and r-values held fixed.
+
+        Parameters
+        ----------
+        dataset : :class:`bulkdgd.core.dataclasses.\
+            GeneExpressionDataset`
+            The samples.
+
+        rep : :class:`torch.Tensor`
+            One representation per sample, in the dataset's order.
+
+        rows_per_batch : :class:`int`
+            The samples decoded together.
+
+        tol : :class:`float`
+            The Newton step on the log scaling factor below which every
+            sample stops.
+
+        max_iter : :class:`int`
+            The most Newton steps taken.
+
+        Returns
+        -------
+        scales : :class:`torch.Tensor`
+            The scaling factors, shaped and placed as the dataset's.
+        """
+
+        # Start the scaling factors.
+        scales = []
+
+        # Without tracking gradients
+        with torch.no_grad():
+
+            # For each batch of samples
+            for start in range(0,
+                               rep.shape[0],
+                               rows_per_batch):
+
+                # Get the batch's rows.
+                rows = slice(start,
+                             start + rows_per_batch)
+
+                # Decode the batch's profiles and r-values.
+                m, r = self._decode(z = rep[rows].to(self.device))
+                m = m.double()
+                r = r.double().view_as(m)
+
+                # Get the batch's counts.
+                x = dataset.data_exp[rows].to(self.device).double()
+
+                # Start from the ratio of the totals, on the log scale.
+                t = torch.log(x.sum(dim = 1) / m.sum(dim = 1))
+
+                # For each Newton step
+                for _ in range(max_iter):
+
+                    # Get the means at the current scaling factors.
+                    mu = torch.exp(t).unsqueeze(1) * m
+
+                    # Get the score in the log scaling factor.
+                    g = torch.sum(x - (x + r) * mu / (r + mu),
+                                  dim = 1)
+
+                    # Get its derivative.
+                    h = - torch.sum((x + r) * r * mu / (r + mu) ** 2,
+                                    dim = 1)
+
+                    # Get the steps, at most 1 in the log scale.
+                    step = torch.clamp(g / h,
+                                       -1.0,
+                                       1.0)
+
+                    # Take them.
+                    t = t - step
+
+                    # Stop once every step is small.
+                    if torch.max(torch.abs(step)) < tol:
+                        break
+
+                # Keep the batch's scaling factors.
+                scales.append(torch.exp(t).cpu())
+
+        # Return them, shaped and typed as the dataset's.
+        return torch.cat(scales).to(
+            dtype = dataset.mean_exp.dtype).view_as(dataset.mean_exp)
+
+
     def _optimize_rep(self,
                       data_loader: torch.utils.data.DataLoader,
                       rep_layer: representations.RepresentationLayer,
@@ -3899,25 +3994,87 @@ class BulkDGDBase(nn.Module, abc.ABC):
                           "batch_size" : rows_per_batch_2}) \
             if rows_per_batch_2 else data_loader
 
-        # Get the optimized representations (one per sample),
-        # predicted means and r-values (if any), and time data.
-        rep_2, pred_means_2, pred_r_values_2, time_2 = \
-            self._optimize_rep(\
-                data_loader = data_loader_2,
-                rep_layer = rep_layer_best,
-                optimizer = optimizer_2,
-                n_components = 1,
-                n_rep_per_comp = 1,
-                loss_reporting_options = loss_reporting_options,
-                loss_reduction_type = loss_reduction_type,
-                epochs = epochs_2,
-                opt_num = 2,
-                latent_lambda = latent_lambda,
-                genes_mask = genes_mask,
-                contamination = contamination,
-                contamination_r = contamination_r,
-                noise_type = noise_type_2,
-                noise_options = noise_options_2)
+        # Get the options of the maximum-likelihood scaling factors,
+        # if any (off by default).
+        scale_ml = config["scheme_options"].get("scale_ml")
+
+        # If the scaling factors are kept as the data's
+        if not scale_ml:
+
+            # Get the optimized representations (one per sample),
+            # predicted means and r-values (if any), and time data.
+            rep_2, pred_means_2, pred_r_values_2, time_2 = \
+                self._optimize_rep(\
+                    data_loader = data_loader_2,
+                    rep_layer = rep_layer_best,
+                    optimizer = optimizer_2,
+                    n_components = 1,
+                    n_rep_per_comp = 1,
+                    loss_reporting_options = loss_reporting_options,
+                    loss_reduction_type = loss_reduction_type,
+                    epochs = epochs_2,
+                    opt_num = 2,
+                    latent_lambda = latent_lambda,
+                    genes_mask = genes_mask,
+                    contamination = contamination,
+                    contamination_r = contamination_r,
+                    noise_type = noise_type_2,
+                    noise_options = noise_options_2)
+
+        # Otherwise
+        else:
+
+            # Get the epochs run between updates (all, by default).
+            block = max(1,
+                        int(scale_ml.get("block_epochs") or epochs_2))
+
+            # Start the second optimization's time data.
+            time_2 = []
+
+            # For each block of epochs
+            for done in range(0,
+                              epochs_2,
+                              block):
+
+                # Re-estimate the scaling factors at the current
+                # representations.
+                dataset._mean_exp = \
+                    self._get_ml_scales(
+                        dataset = dataset,
+                        rep = rep_layer_best.z.detach(),
+                        rows_per_batch = \
+                            int(scale_ml.get("rows_per_batch", 500)),
+                        tol = float(scale_ml.get("tolerance", 1e-12)),
+                        max_iter = int(scale_ml.get("max_iter", 100)))
+
+                # Inform the user.
+                logger.info(
+                    "Maximum-likelihood scaling factors set before "
+                    f"epoch {done + 1} of the second optimization.")
+
+                # Get the optimized representations, predicted means
+                # and r-values, and the block's time data.
+                rep_2, pred_means_2, pred_r_values_2, time_block = \
+                    self._optimize_rep(\
+                        data_loader = data_loader_2,
+                        rep_layer = rep_layer_best,
+                        optimizer = optimizer_2,
+                        n_components = 1,
+                        n_rep_per_comp = 1,
+                        loss_reporting_options = loss_reporting_options,
+                        loss_reduction_type = loss_reduction_type,
+                        epochs = min(block,
+                                     epochs_2 - done),
+                        opt_num = 2,
+                        latent_lambda = latent_lambda,
+                        genes_mask = genes_mask,
+                        contamination = contamination,
+                        contamination_r = contamination_r,
+                        noise_type = noise_type_2,
+                        noise_options = noise_options_2)
+
+                # Add the block's time data.
+                time_2 = time_2 + time_block
 
         #-------------------------------------------------------------#
 

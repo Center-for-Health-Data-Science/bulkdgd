@@ -1851,6 +1851,51 @@ _REP_ROWS_PER_BATCH = {
 #---------------------------------------------------------------------#
 
 
+# Set the template for the options of the maximum-likelihood scaling
+# factors, re-estimated during the second optimization.
+_REP_SCALE_ML = {
+
+    # The section is optional.
+    "__optional__" : True,
+
+    # The second optimization's epochs between updates (null: one
+    # update, before it).
+    "block_epochs" : {
+        "type": (int, type(None)),
+        "condition": lambda v: v is None or v > 0,
+        "message": "must be a positive integer, or null",
+        "default": None,
+        },
+
+    # The Newton step on the log scaling factor that stops the update.
+    "tolerance" : {
+        "type": (float, int),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive number",
+        "default": 1e-12,
+        },
+
+    # The most Newton steps of an update.
+    "max_iter" : {
+        "type": (int,),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": 100,
+        },
+
+    # The samples decoded together in an update.
+    "rows_per_batch" : {
+        "type": (int,),
+        "condition": lambda v: v > 0,
+        "message": "must be a positive integer",
+        "default": 500,
+        },
+    }
+
+
+#---------------------------------------------------------------------#
+
+
 # Set the template for the options of the 'two_opt' scheme in the
 # representations configuration, for the 'lgmm' latent type.
 _REP_TWO_OPT_LGMM = {
@@ -1892,6 +1937,10 @@ _REP_TWO_OPT_LGMM = {
             "default": None,
             },
         },
+
+    # The options of the maximum-likelihood scaling factors (off when
+    # missing).
+    "scale_ml" : _REP_SCALE_ML,
 
     # The options for the first optimization of the representations.
     "optimization_1" : \
@@ -1967,6 +2016,10 @@ _REP_TWO_OPT_TGMM = {
             "default": None,
             },
         },
+
+    # The options of the maximum-likelihood scaling factors (off when
+    # missing).
+    "scale_ml" : _REP_SCALE_ML,
 
     # The options for the first optimization of the representations.
     "optimization_1" : \
