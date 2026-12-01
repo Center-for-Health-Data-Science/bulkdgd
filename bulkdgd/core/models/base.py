@@ -43,6 +43,7 @@ import copy
 import functools
 import hashlib
 import logging as log
+import math
 import os
 import re
 import time
@@ -259,9 +260,11 @@ class BulkDGDBase(nn.Module, abc.ABC):
             included in the model.
 
         scaling_factor : :class:`str`, \
-            {``"mean"``, ``"median"``}, ``"mean"``
+            {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
             How to compute a sample's scaling factor, used to rescale
-            the decoder's predicted means to the sample's counts.
+            the decoder's predicted means to the sample's counts
+            (``"ml"``: the factor maximizing the sample's likelihood,
+            the predicted means divided by their median).
 
         dtype : :class:`str`, \
             {``"float32"``, ``"float64"``}, ``"float64"``
@@ -1653,7 +1656,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
                                     pred_means: torch.Tensor,
                                     mask: torch.Tensor,
                                     n_genes: int,
-                                    scaling_factor: str = "mean") \
+                                    scaling_factor: str = "mean",
+                                    r_values: \
+                                        Optional[torch.Tensor] = None) \
                                         -> torch.Tensor:
         """Get the scaling factors of samples with only some genes
         measured, from the measured counts and the predictions.
@@ -1672,15 +1677,29 @@ class BulkDGDBase(nn.Module, abc.ABC):
         n_genes : :class:`int`
             The total number of genes the model was built for.
 
-        scaling_factor : :class:`str`, {``"mean"``, ``"median"``}, \
-            ``"mean"``
+        scaling_factor : :class:`str`, \
+            {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
             Which scaling factor to compute.
+
+        r_values : :class:`torch.Tensor`, optional
+            The predicted r-values (``"ml"`` only; Poisson counts if
+            not passed).
 
         Returns
         -------
         scaling_factors : :class:`torch.Tensor`
             The scaling factor(s).
         """
+
+        # If computing the maximum-likelihood factors
+        if scaling_factor == "ml":
+
+            # Return them, from the measured genes.
+            return outputmodules.get_ml_scaling_factors(
+                obs_counts = obs_counts,
+                pred_means = pred_means,
+                r_values = r_values,
+                mask = mask)
 
         # If computing the median
         if scaling_factor == "median":
@@ -1967,8 +1986,20 @@ class BulkDGDBase(nn.Module, abc.ABC):
                                      spec.n_components,
                                      spec.n_genes)
 
+        # If the scaling factors are maximum-likelihood ones
+        if self._scaling_factor == "ml":
+
+            # Get them from the measured genes at the decoder's
+            # outputs, held fixed.
+            scaling_factors = \
+                self._get_ml_scaling_factors(
+                    obs_counts = obs_counts,
+                    pred_means = pred_means,
+                    pred_log_r_values = pred_log_r_values,
+                    mask = batch.mask)
+
         # If only some genes were measured
-        if batch.mask is not None:
+        elif batch.mask is not None:
 
             # Re-estimate the scaling factors from the measured genes.
             scaling_factors = \
@@ -2102,7 +2133,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
         Returns
         -------
         means : :class:`torch.Tensor`
-            The predicted scaled means.
+            The predicted scaled means (over their median, for the
+            ``"ml"`` scaling factor).
 
         r_values : :class:`torch.Tensor` or :obj:`None`
             The r-values (per gene, or per gene per representation),
@@ -2144,8 +2176,80 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
+        # If the scaling factors are maximum-likelihood ones
+        if self._scaling_factor == "ml":
+
+            # Pin the means' scale: divide them by their (lower) median
+            # over the genes.
+            means = means / means.median(dim = -1,
+                                         keepdim = True).values
+
+        #-------------------------------------------------------------#
+
         # Return the means and the r-values.
         return means, r_values
+
+
+    def _get_ml_scaling_factors(
+            self,
+            obs_counts: torch.Tensor,
+            pred_means: torch.Tensor,
+            pred_log_r_values: Optional[torch.Tensor],
+            mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Get the samples' maximum-likelihood scaling factors at the
+        decoder's outputs, held fixed.
+
+        Parameters
+        ----------
+        obs_counts : :class:`torch.Tensor`
+            The observed counts.
+
+        pred_means : :class:`torch.Tensor`
+            The predicted, unscaled means, shaped as ``obs_counts``.
+
+        pred_log_r_values : :class:`torch.Tensor` or :obj:`None`
+            The predicted log r-values, same shape, or :obj:`None`
+            if the r-values are per gene or there are none.
+
+        mask : :class:`torch.Tensor`, optional
+            A 1.0/0.0 mask of the measured genes, broadcastable to
+            ``obs_counts``. By default, every gene is measured.
+
+        Returns
+        -------
+        scaling_factors : :class:`torch.Tensor`
+            The factors, shaped as ``obs_counts`` with a last
+            dimension of length 1.
+        """
+
+        # If the counts are Poisson
+        if isinstance(self.decoder.nb,
+                      outputmodules.OutputModulePoisson):
+
+            # There are no r-values.
+            r_values = None
+
+        # Otherwise
+        else:
+
+            # Get the log r-values (the module's own, if per gene).
+            log_r = \
+                self.decoder.nb.log_r if pred_log_r_values is None \
+                else pred_log_r_values
+
+            # Get the r-values, within the loss's range.
+            r_values = \
+                torch.exp(torch.clamp(\
+                    log_r.detach().double(),
+                    min = math.log(outputmodules.NB_R_MIN),
+                    max = math.log(outputmodules.NB_R_MAX)))
+
+        # Return the factors.
+        return outputmodules.get_ml_scaling_factors(
+            obs_counts = obs_counts,
+            pred_means = pred_means,
+            r_values = r_values,
+            mask = mask)
 
 
     def _get_ml_scales(self,
@@ -2206,37 +2310,14 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 # Get the batch's counts.
                 x = dataset.data_exp[rows].to(self.device).double()
 
-                # Start from the ratio of the totals, on the log scale.
-                t = torch.log(x.sum(dim = 1) / m.sum(dim = 1))
-
-                # For each Newton step
-                for _ in range(max_iter):
-
-                    # Get the means at the current scaling factors.
-                    mu = torch.exp(t).unsqueeze(1) * m
-
-                    # Get the score in the log scaling factor.
-                    g = torch.sum(x - (x + r) * mu / (r + mu),
-                                  dim = 1)
-
-                    # Get its derivative.
-                    h = - torch.sum((x + r) * r * mu / (r + mu) ** 2,
-                                    dim = 1)
-
-                    # Get the steps, at most 1 in the log scale.
-                    step = torch.clamp(g / h,
-                                       -1.0,
-                                       1.0)
-
-                    # Take them.
-                    t = t - step
-
-                    # Stop once every step is small.
-                    if torch.max(torch.abs(step)) < tol:
-                        break
-
                 # Keep the batch's scaling factors.
-                scales.append(torch.exp(t).cpu())
+                scales.append(
+                    outputmodules.get_ml_scaling_factors(
+                        obs_counts = x,
+                        pred_means = m,
+                        r_values = r,
+                        tol = tol,
+                        max_iter = max_iter).cpu())
 
         # Return them, shaped and typed as the dataset's.
         return torch.cat(scales).to(
@@ -6449,6 +6530,17 @@ class BulkDGDBase(nn.Module, abc.ABC):
                      "pred_log_r_values" : pred_log_r_values,
                      "scaling_factors" : samples_mean_exp}
 
+            # If the scaling factors are maximum-likelihood ones
+            if self._scaling_factor == "ml":
+
+                # Get them at the decoder's current outputs, held
+                # fixed for the step.
+                recon_loss_options["scaling_factors"] = \
+                    self._get_ml_scaling_factors(
+                        obs_counts = samples_exp,
+                        pred_means = pred_means,
+                        pred_log_r_values = pred_log_r_values)
+
             #---------------------------------------------------------#
 
             # If the loss reduction type is 'sum'
@@ -7897,7 +7989,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 mask = torch.from_numpy(
                     measured.astype("float64")),
                 n_genes = len(genes_model),
-                scaling_factor = self._scaling_factor).numpy()
+                scaling_factor = self._scaling_factor,
+                r_values = None if r is None \
+                    else torch.from_numpy(r)).numpy()
 
         # Scale the predicted means.
         means = pred * scale

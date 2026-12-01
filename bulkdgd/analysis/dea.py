@@ -62,7 +62,7 @@ logger = log.getLogger(__name__)
 
 
 # Set the supported ways of computing the scaling factor of a sample.
-SCALING_FACTORS = ["mean", "median"]
+SCALING_FACTORS = ["mean", "median", "ml"]
 
 # Set the methods available to compute the p-values.
 P_VALUES_METHODS = ["auto", "batched", "per-gene"]
@@ -72,7 +72,9 @@ P_VALUES_METHODS = ["auto", "batched", "per-gene"]
 
 
 def _get_scaling_factor(obs_counts: np.ndarray,
-                        scaling_factor: str = "mean") -> float:
+                        scaling_factor: str = "mean",
+                        pred_means: Optional[np.ndarray] = None,
+                        r_values: Optional[np.ndarray] = None) -> float:
     """Get the factor a sample's predicted means are multiplied by to
     put them on the scale of the sample's counts.
 
@@ -81,10 +83,17 @@ def _get_scaling_factor(obs_counts: np.ndarray,
     obs_counts : :class:`numpy.ndarray`
         The observed counts of the sample's genes.
 
-    scaling_factor : :class:`str`, {``"mean"``, ``"median"``}, \
-        ``"mean"``
+    scaling_factor : :class:`str`, \
+        {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
         Which factor to compute. It must be the one the model was
         trained with.
+
+    pred_means : :class:`numpy.ndarray`, optional
+        The genes' predicted, unscaled means (``"ml"`` only).
+
+    r_values : :class:`numpy.ndarray`, optional
+        The genes' r-values (``"ml"`` only; Poisson counts if not
+        passed).
 
     Returns
     -------
@@ -103,6 +112,19 @@ def _get_scaling_factor(obs_counts: np.ndarray,
 
         # Return the median of the sample's counts.
         return np.median(obs_counts)
+
+    # If the scaling factor is the maximum-likelihood one
+    elif scaling_factor == "ml":
+
+        # Return the factor maximizing the sample's likelihood.
+        return float(outputmodules.get_ml_scaling_factors(
+            obs_counts = torch.tensor(obs_counts,
+                                      dtype = torch.float64),
+            pred_means = torch.tensor(pred_means,
+                                      dtype = torch.float64),
+            r_values = None if r_values is None \
+                else torch.tensor(r_values,
+                                  dtype = torch.float64)))
 
     # Otherwise
     else:
@@ -997,7 +1019,7 @@ def get_p_values(obs_counts: pd.Series,
         method, to limit memory use.
 
     scaling_factor : :class:`str`, \
-        {``"mean"``, ``"median"``}, ``"mean"``
+        {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
         How the model scales a sample's predicted means to the
         scale of the sample's counts.
 
@@ -1067,7 +1089,9 @@ def get_p_values(obs_counts: pd.Series,
     # counts, as in the model's training).
     obs_counts_scale = \
         _get_scaling_factor(obs_counts = obs_counts,
-                            scaling_factor = scaling_factor)
+                            scaling_factor = scaling_factor,
+                            pred_means = pred_means,
+                            r_values = r_values)
 
     #-----------------------------------------------------------------#
 
@@ -1321,7 +1345,9 @@ def get_q_values(p_values: pd.Series,
 def get_log2_fold_changes(obs_counts: pd.Series,
                           pred_means: pd.Series,
                           pseudocount: int = 1,
-                          scaling_factor: str = "mean") -> pd.Series:
+                          scaling_factor: str = "mean",
+                          r_values: Optional[pd.Series] = None) -> \
+                            pd.Series:
     """Get the log2-fold change of the expression of a set of genes.
 
     Parameters
@@ -1337,9 +1363,13 @@ def get_log2_fold_changes(obs_counts: pd.Series,
         means.
 
     scaling_factor : :class:`str`, \
-        {``"mean"``, ``"median"``}, ``"mean"``
+        {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
         How the model scales a sample's predicted means to the
         scale of the sample's counts.
+
+    r_values : :class:`pandas.Series`, optional
+        Predicted r-values of the negative binomial distributions
+        (``"ml"`` only; Poisson counts if omitted).
 
     Returns
     -------
@@ -1348,11 +1378,20 @@ def get_log2_fold_changes(obs_counts: pd.Series,
         ``obs_counts`` and ``pred_means``.
     """
 
-    # Get the genes, checking that both inputs list them in the same
+    # Get the genes, checking that the inputs list them in the same
     # order.
     genes_obs = \
         _util.get_aligned_genes(obs_counts = obs_counts,
-                                pred_means = pred_means)
+                                pred_means = pred_means,
+                                r_values = r_values)
+
+    #-----------------------------------------------------------------#
+
+    # If the r-values were passed
+    if r_values is not None:
+
+        # Get the genes' r-values, as an array.
+        r_values = pd.to_numeric(r_values.loc[genes_obs]).values
 
     #-----------------------------------------------------------------#
 
@@ -1370,7 +1409,9 @@ def get_log2_fold_changes(obs_counts: pd.Series,
     # counts, as in the model's training).
     obs_counts_scale = \
         _get_scaling_factor(obs_counts = obs_counts,
-                            scaling_factor = scaling_factor)
+                            scaling_factor = scaling_factor,
+                            pred_means = pred_means,
+                            r_values = r_values)
 
     #-----------------------------------------------------------------#
 
@@ -1472,7 +1513,7 @@ def get_statistics(obs_counts: pd.Series,
         method, to limit memory use.
 
     scaling_factor : :class:`str`, \
-        {``"mean"``, ``"median"``}, ``"mean"``
+        {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
         How the model scales a sample's predicted means to the
         scale of the sample's counts.
 
@@ -1591,7 +1632,8 @@ def get_statistics(obs_counts: pd.Series,
             get_log2_fold_changes(obs_counts = obs_counts,
                                   pred_means = pred_means,
                                   pseudocount = pseudocount,
-                                  scaling_factor = scaling_factor)
+                                  scaling_factor = scaling_factor,
+                                  r_values = r_values)
 
     #-----------------------------------------------------------------#
 
@@ -1813,7 +1855,7 @@ def perform_dea(obs_counts: pd.DataFrame,
         method, to limit memory use.
 
     scaling_factor : :class:`str`, \
-        {``"mean"``, ``"median"``}, ``"mean"``
+        {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
         How the model scales a sample's predicted means to the
         scale of the sample's counts.
 

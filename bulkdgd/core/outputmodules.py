@@ -89,6 +89,13 @@ MEAN_OFFSET = 1.0e-30
 # switch, the tail probabilities come from the Poisson limit.
 NB_POISSON_Q = 1.0e-8
 
+# Set the Newton step on the log scaling factor below which a
+# maximum-likelihood scaling factor stops changing.
+ML_SCALE_TOL = 1.0e-12
+
+# Set the most Newton steps of a maximum-likelihood scaling factor.
+ML_SCALE_MAX_ITER = 100
+
 
 #######################################################################
 
@@ -139,6 +146,114 @@ def log_prob_mass_nb_large_r(k: torch.Tensor,
         k * (log1p_k - log1p_m) + (r - 0.5) * log1p_k - k + \
         1.0 / (12.0 * (k + r)) - 1.0 / (12.0 * r) - \
         torch.lgamma(k + 1) + k * torch.log(m) - r * log1p_m
+
+
+def get_ml_scaling_factors(obs_counts: torch.Tensor,
+                           pred_means: torch.Tensor,
+                           r_values: Optional[torch.Tensor] = None,
+                           mask: Optional[torch.Tensor] = None,
+                           tol: float = ML_SCALE_TOL,
+                           max_iter: int = ML_SCALE_MAX_ITER) \
+                                -> torch.Tensor:
+    """Get the scaling factors maximizing each sample's negative
+    binomial (or Poisson) likelihood, with the predicted means and
+    r-values held fixed.
+
+    Parameters
+    ----------
+    obs_counts : :class:`torch.Tensor`
+        The observed counts, with the genes in the last dimension.
+
+    pred_means : :class:`torch.Tensor`
+        The predicted, unscaled means, shaped as ``obs_counts``.
+
+    r_values : :class:`torch.Tensor`, optional
+        The r-values, broadcastable to ``obs_counts``. If not passed,
+        the counts are Poisson.
+
+    mask : :class:`torch.Tensor`, optional
+        1.0 for the measured genes and 0.0 for the others,
+        broadcastable to ``obs_counts``. By default, every gene is
+        measured.
+
+    tol : :class:`float`, ``ML_SCALE_TOL``
+        The Newton step on the log scaling factor below which a
+        sample stops.
+
+    max_iter : :class:`int`, ``ML_SCALE_MAX_ITER``
+        The most Newton steps.
+
+    Returns
+    -------
+    scaling_factors : :class:`torch.Tensor`
+        The scaling factors, shaped as ``obs_counts`` with a last
+        dimension of length 1, typed as ``pred_means``.
+    """
+
+    # Without tracking gradients (the factors are constants)
+    with torch.no_grad():
+
+        # Get the counts and the means in double precision.
+        x = obs_counts.detach().double()
+        m = pred_means.detach().double()
+
+        # Get the genes' weights (1.0 for the measured ones).
+        w = 1.0 if mask is None else mask.detach().double()
+
+        # Start from the ratio of the totals (the Poisson maximum), on
+        # the log scale.
+        t = torch.log((x * w).sum(dim = -1, keepdim = True)
+                      / (m * w).sum(dim = -1, keepdim = True))
+
+        # If the counts are Poisson, return the factors.
+        if r_values is None:
+            return torch.exp(t).to(dtype = pred_means.dtype)
+
+        # Get the r-values in double precision.
+        r = r_values.detach().double()
+
+        # Mark every sample as still moving.
+        moving = torch.ones_like(t,
+                                 dtype = torch.bool)
+
+        # For each Newton step
+        for _ in range(max_iter):
+
+            # Get the scaled means and their sums with the r-values.
+            mu = torch.exp(t) * m
+            d = r + mu
+
+            # Get the score in the log scaling factor.
+            g = torch.sum(w * (x - (x + r) * mu / d),
+                          dim = -1,
+                          keepdim = True)
+
+            # Get its derivative (negative: the likelihood is concave
+            # in the log scaling factor).
+            h = - torch.sum(w * (x + r) * (mu / d) * (r / d),
+                            dim = -1,
+                            keepdim = True)
+
+            # Get the moving samples' steps, at most 1 on the log
+            # scale.
+            step = torch.where(moving & (h < 0),
+                               torch.clamp(g / h,
+                                           min = -1.0,
+                                           max = 1.0),
+                               torch.zeros_like(t))
+
+            # Take them.
+            t = t - step
+
+            # Stop the samples whose step fell below the tolerance.
+            moving = moving & (step.abs() >= tol)
+
+            # If none is moving, stop.
+            if not moving.any():
+                break
+
+        # Return the factors.
+        return torch.exp(t).to(dtype = pred_means.dtype)
 
 
 #######################################################################

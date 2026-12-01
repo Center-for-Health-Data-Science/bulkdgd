@@ -304,7 +304,7 @@ def set_parser() -> argparse.ArgumentParser:
     sf_help = \
         "The statistic of each sample's counts its predicted means " \
         "are scaled by, as in the model's 'scaling_factor': " \
-        "'mean' or 'median'. The default is " \
+        "'mean', 'median' or 'ml'. The default is " \
         f"'{sf_default}', that of the models shipped with bulkdgd."
 
     # Add the argument to the group.

@@ -2097,7 +2097,7 @@ CONFIG_MODEL = {
     # means are multiplied) is computed.
     "scaling_factor" : {
         "type" : (str,),
-        "choices" : ["mean", "median"],
+        "choices" : ["mean", "median", "ml"],
         "default" : "mean",
         },
 

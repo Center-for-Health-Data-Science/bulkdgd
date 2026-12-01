@@ -82,7 +82,7 @@ class GeneExpressionDataset(object):
 
 
     # Set the supported ways of computing a sample's scaling factor.
-    SCALING_FACTORS = ["mean", "median"]
+    SCALING_FACTORS = ["mean", "median", "ml"]
 
 
     ######################### INITIALIZATION ##########################
@@ -114,7 +114,7 @@ class GeneExpressionDataset(object):
             A list of labels for the samples.
 
         scaling_factor : :class:`str`, \
-            {``"mean"``, ``"median"``}, ``"mean"``
+            {``"mean"``, ``"median"``, ``"ml"``}, ``"mean"``
             How to compute a sample's scaling factor, by which the
             decoder's predicted means are multiplied.
 
@@ -123,6 +123,9 @@ class GeneExpressionDataset(object):
 
             - ``"median"``: the median count over the sample's
               measured genes.
+
+            - ``"ml"``: the mean, until the model replaces it with
+              the factor maximizing the sample's likelihood.
 
         mask : :class:`torch.Tensor`, optional
             A tensor (samples x genes) holding 1 for measured genes
@@ -239,8 +242,8 @@ class GeneExpressionDataset(object):
         # Get the number of measured genes in each sample.
         n_measured = mask.sum(dim = 1, keepdim = True)
 
-        # If the scaling factor is the mean
-        if self._scaling_factor == "mean":
+        # If the scaling factor is the mean (or starts as it)
+        if self._scaling_factor in ("mean", "ml"):
 
             # Get the mean gene expression for each sample.
             mean_exp = \
