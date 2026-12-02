@@ -7565,6 +7565,16 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 # Drop it from the predicted r-values.
                 df_pred_r_values = df_pred_r_values.iloc[:-n_padding]
 
+            # For each batch's recorded selection details
+            for details in self._selection_details:
+
+                # Get the batch's samples that are not padding.
+                keep = details["samples_ixs"] < len(df_rep)
+
+                # Drop the padding from each of its records.
+                for key in details:
+                    details[key] = details[key][keep]
+
         #-------------------------------------------------------------#
 
         # If saliency maps are requested
