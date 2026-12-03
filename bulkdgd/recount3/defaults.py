@@ -53,6 +53,7 @@ __all__ = \
      "SRA_RUN_SELECTOR_URL",
      "SRA_RUN_SELECTOR_FILE",
      "SRA_LIBRARY_COLUMNS",
+     "SRA_LIBRARY_TEXT_COLUMNS",
      "SRA_ENA_LIBRARY_COLUMNS",
      "SRA_LIBRARY_VALUES",
      "SRA_FIRST_COLUMNS",
@@ -60,6 +61,10 @@ __all__ = \
      "SRA_COMMENT_HEAD_OWN_SELECTION",
      "SRA_COMMENT_TAIL",
      "SRA_COMMENT_TAIL_ENA",
+     "SRA_SAME_SUBJECT_COLUMN",
+     "SRA_SAME_SUBJECT_COLUMNS",
+     "SRA_SAME_SUBJECT_AGE_COLUMNS",
+     "SRA_SAME_SUBJECT_TIME_COLUMNS",
      "AGE_BIN_WIDTH",
      "AGE_BIN_MAX",
      "MERGE_NA_VALUES",
@@ -201,6 +206,14 @@ SRA_LIBRARY_COLUMNS = \
      "library_selection" : "sample_sequencing_library_selection",
      "library_layout" : "sample_sequencing_library_layout"}
 
+# Set the SRA metadata's library description columns and their new
+# names.
+SRA_LIBRARY_TEXT_COLUMNS = \
+    {"library_construction_protocol" : \
+        "sample_sequencing_library_construction_protocol",
+     "design_description" : \
+        "sample_sequencing_library_design_description"}
+
 # Set the ENA fields filling the SRA metadata's library columns.
 SRA_ENA_LIBRARY_COLUMNS = \
     {"library_strategy" : "sample_sequencing_library_strategy",
@@ -280,6 +293,27 @@ SRA_COMMENT_TAIL_ENA = \
     '"sample_identifier_ena_experiment" and ' \
     '"sample_identifier_run_numeric_id" fields were taken from ' \
     'ENA.'
+
+#---------------------------------------------------------------------#
+
+# Set the column listing each run's same-subject runs in other
+# studies.
+SRA_SAME_SUBJECT_COLUMN = "subject_identifier_same_subject"
+
+# Set the subject-level columns filled from the same-subject runs.
+SRA_SAME_SUBJECT_COLUMNS = \
+    ["subject_demographics_sex",
+     "subject_demographics_ethnicity",
+     "subject_demographics_ancestry"]
+
+# Set the age columns filled from the same-subject runs of the same
+# time point.
+SRA_SAME_SUBJECT_AGE_COLUMNS = ["subject_demographics_age_years"]
+
+# Set the columns of the runs' time points.
+SRA_SAME_SUBJECT_TIME_COLUMNS = \
+    ["subject_treatment_collection_time_point",
+     "subject_status_main_condition_collection_time_point"]
 
 #---------------------------------------------------------------------#
 

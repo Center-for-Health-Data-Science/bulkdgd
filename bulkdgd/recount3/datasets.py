@@ -1229,6 +1229,15 @@ def _process_metadata_sra(options: dict[str, object],
         metadata_to_keep = \
             {**metadata_to_keep, **defaults.SRA_LIBRARY_COLUMNS}
 
+        # Keep the library description columns, under their new names,
+        # unless the study keeps them under its own.
+        metadata_to_keep = \
+            {**metadata_to_keep,
+             **{col : new_col \
+                for col, new_col \
+                in defaults.SRA_LIBRARY_TEXT_COLUMNS.items() \
+                if col not in metadata_to_keep}}
+
         # Keep the samples' run IDs as a column.
         df["_run_id"] = df.index
 
@@ -1619,6 +1628,287 @@ def _process_metadata_sra(options: dict[str, object],
     return df
 
 
+def _get_same_subject_keys(sra_code: str,
+                           link: object,
+                           wd: str) -> pd.Series:
+    """Get the values matching the subjects of an SRA study's runs,
+    from its Recount3 metadata.
+
+    Parameters
+    ----------
+    sra_code : :class:`str`
+        The study's code.
+
+    link : :class:`str` or :class:`dict`
+        The column holding the values, or a dictionary with the
+        ``"column"`` and the ``"pattern"`` whose first group is taken.
+
+    wd : :class:`str`
+        The directory where the metadata files are saved and, if
+        already there, read from.
+
+    Returns
+    -------
+    keys : :class:`pandas.Series`
+        Each run's value, missing where there is none.
+    """
+
+    # Get the column and the pattern, if any.
+    column, pattern = \
+        (link, None) if isinstance(link, str) \
+        else (link["column"], link.get("pattern"))
+
+    # Get the column's values, the empty ones missing.
+    keys = \
+        util.get_metadata(project_name = "sra",
+                          samples_category = sra_code,
+                          save_metadata = False,
+                          wd = wd)[column].replace(\
+                            {"nan" : np.nan, "" : np.nan})
+
+    # If there is a pattern
+    if pattern is not None:
+
+        # Take its first group from the values.
+        keys = keys.str.extract(pattern,
+                                expand = True)[0]
+
+    # Return the values.
+    return keys
+
+
+def _get_same_subject_pairs(sra_code: str,
+                            linked_code: str,
+                            link: object,
+                            studies: pd.Series,
+                            wd: str) -> list[tuple[str, str]]:
+    """Get the pairs of runs of two SRA studies coming from the same
+    subjects.
+
+    Parameters
+    ----------
+    sra_code : :class:`str`
+        The study declaring the link.
+
+    linked_code : :class:`str`
+        The linked study.
+
+    link : :class:`str` or :class:`dict`
+        The column whose values match the subjects, a dictionary with
+        the ``"column"`` and the ``"pattern"`` whose first group is
+        matched, or a dictionary with the ``"pairs"`` of runs.
+
+    studies : :class:`pandas.Series`
+        The study of each run in the metadata, indexed by run.
+
+    wd : :class:`str`
+        The directory where the metadata files are saved and, if
+        already there, read from.
+
+    Returns
+    -------
+    pairs : :class:`list`
+        The pairs, each a run of the declaring study and a run of the
+        linked study.
+    """
+
+    # If the runs are paired explicitly
+    if isinstance(link, dict) and "pairs" in link:
+
+        # Get the pairs.
+        pairs = \
+            [(run, other) \
+             for run, others in link["pairs"].items() \
+             for other in others]
+
+    # Otherwise
+    else:
+
+        # Get each run's value in both studies.
+        keys, keys_linked = \
+            (_get_same_subject_keys(sra_code = code,
+                                    link = link,
+                                    wd = wd).dropna().rename("key") \
+             for code in (sra_code, linked_code))
+
+        # Pair the runs sharing a value.
+        pairs = \
+            list(pd.merge(keys.rename_axis("run").reset_index(),
+                          keys_linked.rename_axis(\
+                            "other").reset_index(),
+                          on = "key")[["run", "other"]].itertuples(\
+                            index = False,
+                            name = None))
+
+    # Return the pairs whose runs are in the metadata, in their
+    # studies.
+    return \
+        [(run, other) for run, other in pairs \
+         if studies.get(run) == sra_code \
+         and studies.get(other) == linked_code]
+
+
+def _add_same_subjects(df: pd.DataFrame,
+                       config: dict[str, object],
+                       wd: str,
+                       fill_columns: list[str],
+                       age_columns: list[str],
+                       time_columns: list[str]) -> pd.DataFrame:
+    """Add each run's same-subject runs in other SRA studies and fill
+    its missing subject-level values from theirs.
+
+    Parameters
+    ----------
+    df : :class:`pandas.DataFrame`
+        The studies' joined metadata, indexed by run.
+
+    config : :class:`dict`
+        The studies' options.
+
+    wd : :class:`str`
+        The directory where the metadata files are saved and, if
+        already there, read from.
+
+    fill_columns : :class:`list`
+        The subject-level columns filled where the same-subject runs'
+        values are present and agree.
+
+    age_columns : :class:`list`
+        The age columns, filled as ``fill_columns`` from the
+        same-subject runs sharing a time point only.
+
+    time_columns : :class:`list`
+        The columns of the runs' time points.
+
+    Returns
+    -------
+    df : :class:`pandas.DataFrame`
+        The metadata with the same-subject runs and the filled values.
+    """
+
+    # Get the declared links: study, linked study, link.
+    links = \
+        [(code, linked_code, link) \
+         for code, options in config.items() \
+         for linked_code, link \
+         in (options.get("same_subjects") or {}).items()]
+
+    # If there are none
+    if not links:
+
+        # Return the metadata.
+        return df
+
+    #-----------------------------------------------------------------#
+
+    # Get each run's study.
+    studies = df["study_recount3_samples_category"]
+
+    # Initialize the pairs of same-subject runs.
+    pairs = set()
+
+    # For each declared link
+    for code, linked_code, link in links:
+
+        # Get its pairs of runs.
+        found = \
+            _get_same_subject_pairs(sra_code = code,
+                                    linked_code = linked_code,
+                                    link = link,
+                                    studies = studies,
+                                    wd = wd)
+
+        # Add them both ways.
+        pairs |= set(found) | {(b, a) for a, b in found}
+
+        # Inform the user about the runs linked.
+        infostr = \
+            f"Linked {len({a for a, _ in found})} run(s) of " \
+            f"'{code}' to {len({b for _, b in found})} run(s) of " \
+            f"'{linked_code}' as coming from the same subjects."
+        logger.info(infostr)
+
+    # Get the pairs as a table, sorted.
+    df_pairs = \
+        pd.DataFrame(sorted(pairs),
+                     columns = ["run", "other"])
+
+    #-----------------------------------------------------------------#
+
+    # Name each pair's other run with its study.
+    df_pairs["label"] = \
+        df_pairs["other"] + " (" + \
+        df_pairs["other"].map(studies) + ")"
+
+    # List each run's same-subject runs, sorted.
+    df[defaults.SRA_SAME_SUBJECT_COLUMN] = \
+        df.index.to_series().map(\
+            df_pairs.groupby("run")["label"].agg(\
+                lambda labels: defaults.JOIN_SEPARATOR.join(\
+                    sorted(labels))))
+
+    #-----------------------------------------------------------------#
+
+    # Initialize whether the runs of each pair share a time point.
+    same_time = pd.Series(False,
+                          index = df_pairs.index)
+
+    # For each time point column in the metadata
+    for col in [c for c in time_columns if c in df.columns]:
+
+        # Get the pairs' time points.
+        time_run, time_other = \
+            (df_pairs[side].map(df[col]).astype(object) \
+             for side in ("run", "other"))
+
+        # Flag the pairs sharing one.
+        same_time |= \
+            time_run.notna() & time_other.notna() \
+            & (time_run.astype(str) == time_other.astype(str))
+
+    #-----------------------------------------------------------------#
+
+    # For each column to fill and whether it needs a shared time point
+    for col, timed in \
+        [(col, False) for col in fill_columns] + \
+        [(col, True) for col in age_columns]:
+
+        # If the column is not in the metadata
+        if col not in df.columns:
+
+            # Go to the next column.
+            continue
+
+        # Get the pairs usable for the column.
+        usable = df_pairs[same_time] if timed else df_pairs
+
+        # Get the other runs' values for the runs missing one.
+        others = \
+            usable.assign(value = usable["other"].map(df[col]))[\
+                usable["run"].map(df[col]).isna() \
+                & usable["other"].map(df[col]).notna()]
+
+        # Get each run's value, where its other runs' values agree.
+        agreed = \
+            others.groupby("run")["value"].agg(\
+                lambda v: v.iloc[0] if v.nunique() == 1 \
+                else np.nan).dropna()
+
+        # Fill the runs' values.
+        df.loc[agreed.index, col] = agreed
+
+        # Inform the user about the values filled.
+        infostr = \
+            f"Filled {len(agreed)} missing value(s) of '{col}' " \
+            "from the same-subject runs."
+        logger.info(infostr)
+
+    #-----------------------------------------------------------------#
+
+    # Return the metadata.
+    return df
+
+
 def _get_metadata_sra(config: dict[str, object],
                       wd: str) -> pd.DataFrame:
     """Get the harmonized metadata of SRA studies.
@@ -1674,6 +1964,18 @@ def _get_metadata_sra(config: dict[str, object],
             f"The metadata of the study with SRA code '{sra_code}' " \
             "were successfully processed."
         logger.info(infostr)
+
+    #-----------------------------------------------------------------#
+
+    # Add the runs' same-subject runs in other studies and fill their
+    # missing subject-level values from them.
+    df = _add_same_subjects(\
+            df = df,
+            config = config,
+            wd = wd,
+            fill_columns = defaults.SRA_SAME_SUBJECT_COLUMNS,
+            age_columns = defaults.SRA_SAME_SUBJECT_AGE_COLUMNS,
+            time_columns = defaults.SRA_SAME_SUBJECT_TIME_COLUMNS)
 
     #-----------------------------------------------------------------#
 

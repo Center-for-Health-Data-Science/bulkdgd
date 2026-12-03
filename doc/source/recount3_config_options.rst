@@ -73,7 +73,7 @@ SRA options
 
 Each study's options are under its SRA code, and are all optional. ``"query_string"``, ``"metadata_to_keep"``, ``"mapping"`` and ``"metadata_to_add"`` work as for GTEx, except that ``"metadata_to_add"`` sets its values as text (``null`` sets a missing value), and ``"metadata_to_keep"`` skips a column whose new name is in ``"metadata_to_add"``.
 
-Besides the columns added to every dataset, a study's metadata have only the library and ENA columns described below and the columns named in ``"metadata_study"``, ``"metadata_to_keep"``, ``"metadata_to_add"``, ``"metadata_to_keep_geo"``, ``"metadata_to_add_geo"`` and ``"metadata_from_study"``. The library columns of the Recount3 metadata (``library_name``, ``library_strategy``, ``library_source``, ``library_selection`` and ``library_layout``) are kept as ``sample_sequencing_library_name``, ``sample_sequencing_library_strategy`` and so on, with harmonized values (for instance, ``RNA-seq``, ``transcriptomic`` and ``polyA``).
+Besides the columns added to every dataset, a study's metadata have only the library and ENA columns described below and the columns named in ``"metadata_study"``, ``"metadata_to_keep"``, ``"metadata_to_add"``, ``"metadata_to_keep_geo"``, ``"metadata_to_add_geo"`` and ``"metadata_from_study"``. The library columns of the Recount3 metadata (``library_name``, ``library_strategy``, ``library_source``, ``library_selection`` and ``library_layout``) are kept as ``sample_sequencing_library_name``, ``sample_sequencing_library_strategy`` and so on, with harmonized values (for instance, ``RNA-seq``, ``transcriptomic`` and ``polyA``). ``library_construction_protocol`` and ``design_description`` are kept as they are, as ``sample_sequencing_library_construction_protocol`` and ``sample_sequencing_library_design_description``, unless ``"metadata_to_keep"`` names them.
 
 The other options are:
 
@@ -88,6 +88,8 @@ The other options are:
 * ``"mapping_values"`` maps columns to dictionaries of old substrings and new substrings, replaced in the columns' values.
 
 * ``"metadata_from_study"`` maps other studies' codes to values taken from them. Each study's ``"values"`` maps columns to dictionaries of values and the runs that get them. The values are set as text, a column not in the metadata is added, and every run must be in the study's metadata. ``"matched_on"``, ``"source"`` and ``"fields"`` are notes, not used to build the dataset.
+
+* ``"same_subjects"`` maps other studies' codes to how their runs are matched with the study's runs coming from the same subjects: a column of the Recount3 metadata of both studies whose values match, a dictionary with the ``"column"`` and a ``"pattern"`` (a regular expression whose first group is matched), or a dictionary with the ``"pairs"``, mapping the study's runs to lists of the other study's runs. A link applies both ways, and the runs are matched once all the studies are processed (see below).
 
 * ``"_use_as_external_id"`` is a column whose values index the samples, in place of their run IDs, while the options are applied. The samples get their run IDs back before ``"metadata_from_study"``. It applies only to studies with Recount3 metadata.
 
@@ -115,6 +117,8 @@ Every dataset has the columns ``study_recount3_project_name`` (``gtex``, ``tcga`
 * ``subject_identifier_numeric_id`` (GTEx), numbering the subjects in ``subject_identifier_GTEx_id`` from 1, in sorted order.
 
 * ``subject_demographics_age_bin_10_years`` (SRA), the ten-year bin of ``subject_demographics_age_years`` (``"0-9"``, ``"10-19"``, ..., ``"110-119"``).
+
+* ``subject_identifier_same_subject`` (SRA, if any study has ``"same_subjects"``), each run's runs in other studies from the same subject, as ``"<run> (<study>)"`` items joined by ``"|"``, sorted. A run missing ``subject_demographics_sex``, ``subject_demographics_ethnicity`` or ``subject_demographics_ancestry`` gets it from these runs if they have it and agree, and ``subject_demographics_age_years`` likewise, from those sharing its time point (``subject_treatment_collection_time_point`` or ``subject_status_main_condition_collection_time_point``).
 
 * ``subject_age_years`` (TCGA), a copy of ``subject_demographics_age_years`` as text. ``subject_demographics_age_years`` is then made a number.
 

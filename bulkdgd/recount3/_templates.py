@@ -259,6 +259,27 @@ _FROM_STUDY = {
     "fields" : _STRINGS,
     }
 
+# Set the template for the subjects shared with another study (SRA).
+_SAME_SUBJECTS = {
+
+    # The column whose values match the subjects.
+    "column" : {
+        "type" : (str,),
+        },
+
+    # The regular expression whose first group is matched.
+    "pattern" : {
+        "type" : (str,),
+        },
+
+    # The runs mapped to their same-subject runs in the other study.
+    "pairs" : {
+        "type" : (dict,),
+        "keys" : (str,),
+        "values" : _STRINGS,
+        },
+    }
+
 
 #---------------------------------------------------------------------#
 
@@ -339,6 +360,17 @@ CONFIG_SRA_STUDY = {
         "values" : {
             "type" : (dict,),
             "section" : _FROM_STUDY,
+            },
+        },
+
+    # The studies sharing subjects, each mapped to the column matching
+    # them or to pairs of runs.
+    "same_subjects" : {
+        "type" : (dict,),
+        "keys" : (str,),
+        "values" : {
+            "type" : (str, dict),
+            "section" : _SAME_SUBJECTS,
             },
         },
     }
