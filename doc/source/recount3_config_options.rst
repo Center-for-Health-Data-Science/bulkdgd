@@ -24,7 +24,7 @@ The Recount3 metadata of the studies are downloaded (or read from the directory 
 
 * TCGA: ``"query_string"``, ``"metadata_to_process"``, ``"metadata_to_merge"``, ``"mapping_to_lower"``, ``"metadata_to_add"``, ``"mapping"``, ``"metadata_to_keep"``.
 
-* SRA, study by study: ``"query_string_geo"``, ``"query_string"``, ``"samples_to_drop"``, ``"metadata_to_add_geo"``, ``"metadata_to_keep_geo"`` (after ``"mapping_geo"``), ``"metadata_to_add"``, ``"mapping"``, ``"mapping_with_prefix"``, ``"mapping_with_suffix"``, ``"serial_mapping"``, ``"metadata_to_keep"``, ``"metadata_study"``, ``"mapping_values"``, ``"metadata_from_study"``.
+* SRA, study by study: ``"query_string_geo"``, ``"query_string"``, ``"samples_to_drop"``, ``"metadata_to_add_geo"``, ``"metadata_to_keep_geo"`` (after ``"mapping_geo"``), ``"metadata_to_add"``, ``"mapping"``, ``"mapping_with_prefix"``, ``"mapping_with_suffix"``, ``"serial_mapping"``, ``"metadata_to_keep"``, ``"metadata_study"``, ``"mapping_values"``, ``"metadata_from_study"``, ``"samples_to_blank"``.
 
 Queries and mappings therefore refer to the columns' original names, before ``"metadata_to_keep"`` renames them, except for ``"mapping_values"`` and ``"metadata_from_study"``, which refer to the new names.
 
@@ -81,6 +81,8 @@ The other options are:
 
 * ``"samples_to_drop"`` is a list of runs to drop.
 
+* ``"samples_to_blank"`` maps columns to lists of runs whose values in them are blanked, after every other option. Every run must be in the study's metadata.
+
 * ``"mapping_with_prefix"`` and ``"mapping_with_suffix"`` map columns to a text put before or after each of their values.
 
 * ``"serial_mapping"`` maps columns to a list of their values: each value is replaced by its position in the list, from 1.
@@ -93,7 +95,7 @@ The other options are:
 
 * ``"_use_as_external_id"`` is a column whose values index the samples, in place of their run IDs, while the options are applied. The samples get their run IDs back before ``"metadata_from_study"``. It applies only to studies with Recount3 metadata.
 
-The GEO options read the samples of the study's GEO series, which are matched with the study's samples by their titles (``sample_title`` in the study's metadata) or, for studies without Recount3 metadata, by their SRA experiments. They are ignored if ``"metadata_study"`` has no ``"study_geo_code"``:
+The GEO options read the samples of the study's GEO series, which are matched with the study's samples by their titles (``sample_title`` in the study's metadata, with repeated spaces collapsed) or, for studies without Recount3 metadata, by their SRA experiments. They are ignored if ``"metadata_study"`` has no ``"study_geo_code"``:
 
 * ``"query_string_geo"`` is a query selecting the series' samples. For studies without Recount3 metadata, the study's samples not in the selection are dropped.
 

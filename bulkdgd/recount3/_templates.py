@@ -308,6 +308,13 @@ CONFIG_SRA_STUDY = {
     # The runs to drop.
     "samples_to_drop" : _STRINGS,
 
+    # The columns mapped to the runs whose values are blanked.
+    "samples_to_blank" : {
+        "type" : (dict,),
+        "keys" : (str,),
+        "values" : _STRINGS,
+        },
+
     # The columns to keep.
     "metadata_to_keep" : _METADATA_TO_KEEP,
 

@@ -1126,11 +1126,21 @@ def _merge_geo(df: pd.DataFrame,
     # If the metadata have the samples' titles
     if "sample_title" in df.columns:
 
-        # Add the columns by matching the samples' titles.
-        df = df.merge(df_geo[cols_to_take],
-                      how = "left",
-                      left_on = "sample_title",
-                      right_on = "Sample_title")
+        # Get the study's titles, with repeated spaces collapsed.
+        titles = \
+            df["sample_title"].astype("string").str.replace(\
+                r" {2,}", " ", regex = True)
+
+        # Get the GEO titles, with repeated spaces collapsed.
+        titles_geo = \
+            df_geo["Sample_title"].astype("string").str.replace(\
+                r" {2,}", " ", regex = True)
+
+        # Add the columns by matching the titles.
+        df = df.assign(_title = titles).merge(\
+                df_geo[cols_to_take].assign(_title = titles_geo),
+                how = "left",
+                on = "_title").drop(columns = "_title")
 
         # Index the samples by their IDs.
         df = df.set_index("external_id",
@@ -1188,8 +1198,10 @@ def _process_metadata_sra(options: dict[str, object],
     metadata_to_add = options.get("metadata_to_add", {})
     metadata_to_add_geo = options.get("metadata_to_add_geo", {})
 
-    # Get the runs to drop and the values from other studies.
+    # Get the runs to drop, the values to blank, and the values from
+    # other studies.
     samples_to_drop = options.get("samples_to_drop", [])
+    samples_to_blank = options.get("samples_to_blank", {})
     metadata_from_study = options.get("metadata_from_study", {})
 
     # Get the values to map.
@@ -1624,6 +1636,27 @@ def _process_metadata_sra(options: dict[str, object],
 
     #-----------------------------------------------------------------#
 
+    # For each column and the runs whose values are blanked
+    for field, runs in samples_to_blank.items():
+
+        # Get the runs not in the metadata.
+        missing = [r for r in runs if r not in df.index]
+
+        # If there are any, or the column is not there
+        if missing or field not in df.columns:
+
+            # Raise an error.
+            errstr = \
+                f"{sra_code}: 'samples_to_blank' names the column " \
+                f"'{field}' or run(s) not in the study's metadata: " \
+                f"{', '.join(sorted(missing))}."
+            raise ValueError(errstr)
+
+        # Blank the values.
+        df.loc[runs, field] = pd.NA
+
+    #-----------------------------------------------------------------#
+
     # Return the metadata.
     return df
 
@@ -2008,33 +2041,40 @@ def _get_metadata_sra(config: dict[str, object],
 
     #-----------------------------------------------------------------#
 
-    # Get the columns of the subjects' sex and gender, if present.
-    sex_cols = \
-        [col for col in ["subject_demographics_sex",
-                         "subject_demographics_gender"] \
-         if col in df.columns]
+    # Start the sex-or-gender columns made.
+    agg_cols = []
 
-    # If any is there
-    if sex_cols:
+    # For each sex-or-gender column and its sex and gender columns
+    for agg_col, src_cols in defaults.SRA_SEX_OR_GENDER_COLUMNS.items():
 
-        # Add the subjects' sex, or gender where the sex is missing.
-        df["subject_demographics_sex_or_gender"] = \
-            df[sex_cols[0]] if len(sex_cols) == 1 \
-            else df[sex_cols[0]].fillna(df[sex_cols[1]])
+        # Get the sex and gender columns present.
+        sex_cols = [col for col in src_cols if col in df.columns]
 
-        # Get the samples with neither.
+        # If any is there
+        if sex_cols:
+
+            # Add the sex, or gender where the sex is missing.
+            df[agg_col] = \
+                df[sex_cols[0]] if len(sex_cols) == 1 \
+                else df[sex_cols[0]].fillna(df[sex_cols[1]])
+
+            # Keep the column made.
+            agg_cols.append(agg_col)
+
+    # If any was made
+    if agg_cols:
+
+        # Get the samples with none.
         samples_nan = \
-            df.index[\
-                df["subject_demographics_sex_or_gender"].isna()\
-                ].tolist()
+            df.index[df[agg_cols].isna().all(axis = 1)].tolist()
 
         # If there are any
         if samples_nan:
 
             # Warn the user.
             warnstr = \
-                "The following samples have NaN values in the " \
-                "'subject_demographics_sex_or_gender' column: " \
+                "The following samples have NaN values in all the " \
+                f"{', '.join(repr(c) for c in agg_cols)} columns: " \
                 f"{', '.join(map(str, samples_nan))}."
             logger.warning(warnstr)
 

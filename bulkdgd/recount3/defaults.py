@@ -317,6 +317,22 @@ SRA_SAME_SUBJECT_TIME_COLUMNS = \
 
 #---------------------------------------------------------------------#
 
+# Set the sex-or-gender columns made, each from its sex and gender
+# columns.
+SRA_SEX_OR_GENDER_COLUMNS = {
+
+    "subject_demographics_sex_or_gender" : \
+        ["subject_demographics_sex",
+         "subject_demographics_gender"],
+
+    "subject_demographics_sex_or_gender_organ_recipient" : \
+        ["subject_demographics_sex_organ_recipient",
+         "subject_demographics_gender_organ_recipient"],
+
+    }
+
+#---------------------------------------------------------------------#
+
 # Set the width of the age bins, in years.
 AGE_BIN_WIDTH = 10
 
