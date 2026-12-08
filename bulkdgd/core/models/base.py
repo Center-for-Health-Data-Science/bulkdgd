@@ -1658,7 +1658,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                                     n_genes: int,
                                     scaling_factor: str = "mean",
                                     r_values: \
-                                        Optional[torch.Tensor] = None) \
+                                        Optional[torch.Tensor] = None,
+                                    fixed_order: bool = False) \
                                         -> torch.Tensor:
         """Get the scaling factors of samples with only some genes
         measured, from the measured counts and the predictions.
@@ -1685,6 +1686,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
             The predicted r-values (``"ml"`` only; Poisson counts if
             not passed).
 
+        fixed_order : :class:`bool`, ``False``
+            Whether to sum each sample's genes in an order independent
+            of the other samples.
+
         Returns
         -------
         scaling_factors : :class:`torch.Tensor`
@@ -1699,7 +1704,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 obs_counts = obs_counts,
                 pred_means = pred_means,
                 r_values = r_values,
-                mask = mask)
+                mask = mask,
+                fixed_order = fixed_order)
 
         # If computing the median
         if scaling_factor == "median":
@@ -1738,12 +1744,17 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
+        # Get the sum over the genes.
+        total = \
+            functools.partial(outputmodules.sum_rows, keepdim = True) \
+            if fixed_order \
+            else functools.partial(torch.sum, dim = -1, keepdim = True)
+
         # Otherwise, sum the observed counts over the measured genes.
-        obs_measured = (obs_counts * mask).sum(dim = -1, keepdim = True)
+        obs_measured = total(obs_counts * mask)
 
         # Sum the model's predicted means over the unmeasured genes.
-        pred_unmeasured = \
-            (pred_means * (1.0 - mask)).sum(dim = -1, keepdim = True)
+        pred_unmeasured = total(pred_means * (1.0 - mask))
 
         # Get the denominator (about the number of measured genes),
         # clamped to avoid a division by zero.
@@ -1996,7 +2007,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     obs_counts = obs_counts,
                     pred_means = pred_means,
                     pred_log_r_values = pred_log_r_values,
-                    mask = batch.mask)
+                    mask = batch.mask,
+                    fixed_order = True)
 
         # If only some genes were measured
         elif batch.mask is not None:
@@ -2008,7 +2020,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     pred_means = pred_means,
                     mask = batch.mask,
                     n_genes = spec.n_genes,
-                    scaling_factor = self._scaling_factor)
+                    scaling_factor = self._scaling_factor,
+                    fixed_order = True)
 
         #-------------------------------------------------------------#
 
@@ -2190,12 +2203,79 @@ class BulkDGDBase(nn.Module, abc.ABC):
         return means, r_values
 
 
+    def _decode_rows(self,
+                     z: torch.Tensor,
+                     rows_per_batch: int) -> \
+                        tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """Get the decoder's predicted scaled means and r-values for
+        some representations, decoded a fixed number of rows at a time.
+
+        Parameters
+        ----------
+        z : :class:`torch.Tensor`
+            The representations.
+
+        rows_per_batch : :class:`int`
+            The rows decoded together (a short batch is padded to
+            this size).
+
+        Returns
+        -------
+        means : :class:`torch.Tensor`
+            The predicted scaled means.
+
+        r_values : :class:`torch.Tensor` or :obj:`None`
+            The r-values (per gene, or per gene per representation),
+            or :obj:`None` for Poisson counts.
+        """
+
+        # Get whether the r-values are predicted per representation.
+        per_rep = \
+            isinstance(self.decoder.nb,
+                       outputmodules.OutputModuleNBFullDispersion)
+
+        # Initialize the batches' means and r-values.
+        means, r_values = [], []
+
+        # For each batch of rows
+        for start in range(0,
+                           len(z),
+                           rows_per_batch):
+
+            # Get the batch's rows.
+            zb = z[start:start + rows_per_batch]
+
+            # Get the number of rows that are not padding.
+            n_rows = len(zb)
+
+            # Pad a short batch with copies of its first row (a fixed
+            # batch size keeps each row's numbers fixed).
+            zb = torch.cat([zb, zb[[0] * (rows_per_batch - n_rows)]])
+
+            # Decode the batch.
+            m, r = self._decode(z = zb)
+
+            # Keep its means and r-values, without the padding.
+            means.append(m[:n_rows])
+            r_values.append(r.view(len(zb), -1)[:n_rows]
+                            if per_rep else r)
+
+        # Get the r-values: per representation, per gene (the same in
+        # every batch) or none.
+        r_values = \
+            torch.cat(r_values).squeeze() if per_rep else r_values[0]
+
+        # Return the means and the r-values.
+        return torch.cat(means), r_values
+
+
     def _get_ml_scaling_factors(
             self,
             obs_counts: torch.Tensor,
             pred_means: torch.Tensor,
             pred_log_r_values: Optional[torch.Tensor],
-            mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+            mask: Optional[torch.Tensor] = None,
+            fixed_order: bool = False) -> torch.Tensor:
         """Get the samples' maximum-likelihood scaling factors at the
         decoder's outputs, held fixed.
 
@@ -2214,6 +2294,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
         mask : :class:`torch.Tensor`, optional
             A 1.0/0.0 mask of the measured genes, broadcastable to
             ``obs_counts``. By default, every gene is measured.
+
+        fixed_order : :class:`bool`, ``False``
+            Whether to sum each sample's genes in an order independent
+            of the other samples.
 
         Returns
         -------
@@ -2249,7 +2333,8 @@ class BulkDGDBase(nn.Module, abc.ABC):
             obs_counts = obs_counts,
             pred_means = pred_means,
             r_values = r_values,
-            mask = mask)
+            mask = mask,
+            fixed_order = fixed_order)
 
 
     def _get_ml_scales(self,
@@ -2302,22 +2387,33 @@ class BulkDGDBase(nn.Module, abc.ABC):
                 rows = slice(start,
                              start + rows_per_batch)
 
+                # Get the batch's representations and counts.
+                z = rep[rows].to(self.device)
+                x = dataset.data_exp[rows].to(self.device).double()
+
+                # Get the number of rows that are not padding.
+                n_rows = len(z)
+
+                # Pad a short batch with copies of its first row (a
+                # fixed batch size keeps each row's numbers fixed).
+                pad = [0] * (rows_per_batch - n_rows)
+                z, x = torch.cat([z, z[pad]]), torch.cat([x, x[pad]])
+
                 # Decode the batch's profiles and r-values.
-                m, r = self._decode(z = rep[rows].to(self.device))
+                m, r = self._decode(z = z)
                 m = m.double()
                 r = r.double().view_as(m)
 
-                # Get the batch's counts.
-                x = dataset.data_exp[rows].to(self.device).double()
-
-                # Keep the batch's scaling factors.
+                # Keep the batch's scaling factors, without the
+                # padding.
                 scales.append(
                     outputmodules.get_ml_scaling_factors(
                         obs_counts = x,
                         pred_means = m,
                         r_values = r,
                         tol = tol,
-                        max_iter = max_iter).cpu())
+                        max_iter = max_iter,
+                        fixed_order = True)[:n_rows].cpu())
 
         # Return them, shaped and typed as the dataset's.
         return torch.cat(scales).to(
@@ -2619,8 +2715,14 @@ class BulkDGDBase(nn.Module, abc.ABC):
         # Get the optimized representations.
         rep_final = rep_layer()
 
-        # Get the predicted scaled means and the r-values.
-        means_final, r_values_final = self._decode(z = rep_final)
+        # Get the predicted scaled means and the r-values, decoded as
+        # many rows at a time as in a batch.
+        means_final, r_values_final = \
+            self._decode_rows(\
+                z = rep_final,
+                rows_per_batch = \
+                    data_loader.batch_size * n_rep_per_comp \
+                    * n_components)
 
         # Return the representations, the predicted scaled means, the
         # predicted r-values, and the time data.
@@ -2902,9 +3004,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
             # Get each row's reconstruction loss, summed or averaged
             # over the genes as in the selection.
             recon_loss_rows = \
-                recon_loss.sum(-1) \
+                outputmodules.sum_rows(recon_loss) \
                 if spec.loss_reduction_type == "sum" \
-                else recon_loss.mean(-1)
+                else outputmodules.sum_rows(recon_loss) \
+                    / recon_loss.shape[-1]
 
             # Get each row's total loss.
             loss = \
@@ -3386,15 +3489,19 @@ class BulkDGDBase(nn.Module, abc.ABC):
             # Move the standard normals to the means' device.
             standard_normal = standard_normal.to(device = means.device)
 
-            # Shift and scale the standard normals by each component's
-            # mean and covariance, and return them.
-            return means.view(1,
-                              1,
-                              n_components,
-                              n_dim) + \
-                torch.einsum("srcj,cij->srci",
-                             standard_normal,
-                             scale_tril)
+            # Shift and scale each sample's standard normals by each
+            # component's mean and covariance, one sample at a time (a
+            # sample's draws do not depend on the others), and return
+            # them.
+            return torch.cat(
+                [means.view(1,
+                            1,
+                            n_components,
+                            n_dim) + \
+                 torch.einsum("srcj,cij->srci",
+                              standard_normal[[i]],
+                              scale_tril)
+                 for i in range(len(keys))])
 
         #-------------------------------------------------------------#
 
@@ -4048,6 +4155,25 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     contamination = contamination,
                     contamination_r = contamination_r)
 
+        # Get the samples decoded together in the second optimization
+        # (by default, as in the data loader).
+        rows_per_batch_2 = config_opt_2.get("rows_per_batch")
+
+        # Get the copies of the first sample filling the second
+        # optimization's last batch (a fixed batch size keeps each
+        # sample's numbers fixed).
+        pad_2 = [0] * (- n_samples % rows_per_batch_2
+                       if rows_per_batch_2 else 0)
+
+        # Add them to the best representations, the samples and the
+        # mask.
+        rep_best = torch.cat([rep_best, rep_best[pad_2]])
+        dataset_2 = self._pad_dataset(dataset = dataset,
+                                      rows = pad_2)
+        genes_mask_2 = \
+            torch.cat([genes_mask, genes_mask[pad_2]]) \
+            if genes_mask is not None else None
+
         # Create a representation layer containing the best
         # representations found (one representation per sample).
         rep_layer_best = self._make_search_layer(values = rep_best)
@@ -4063,14 +4189,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         #-------------------------------------------------------------#
 
-        # Get the samples decoded together in the second optimization
-        # (by default, as in the data loader).
-        rows_per_batch_2 = config_opt_2.get("rows_per_batch")
-
         # Get the second optimization's data loader.
         data_loader_2 = \
             _util.get_data_loader(\
-                dataset = dataset,
+                dataset = dataset_2,
                 config = {**data_loader_options,
                           "batch_size" : rows_per_batch_2}) \
             if rows_per_batch_2 else data_loader
@@ -4096,7 +4218,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                     epochs = epochs_2,
                     opt_num = 2,
                     latent_lambda = latent_lambda,
-                    genes_mask = genes_mask,
+                    genes_mask = genes_mask_2,
                     contamination = contamination,
                     contamination_r = contamination_r,
                     noise_type = noise_type_2,
@@ -4119,9 +4241,9 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
                 # Re-estimate the scaling factors at the current
                 # representations.
-                dataset._mean_exp = \
+                dataset_2._mean_exp = \
                     self._get_ml_scales(
-                        dataset = dataset,
+                        dataset = dataset_2,
                         rep = rep_layer_best.z.detach(),
                         rows_per_batch = \
                             int(scale_ml.get("rows_per_batch", 500)),
@@ -4148,7 +4270,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
                                      epochs_2 - done),
                         opt_num = 2,
                         latent_lambda = latent_lambda,
-                        genes_mask = genes_mask,
+                        genes_mask = genes_mask_2,
                         contamination = contamination,
                         contamination_r = contamination_r,
                         noise_type = noise_type_2,
@@ -4161,6 +4283,20 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         # Make the second optimizer's gradients zero.
         optimizer_2.zero_grad()
+
+        # If the samples were padded
+        if pad_2:
+
+            # Drop the padding from the representations and the means.
+            rep_2 = rep_2[:n_samples]
+            pred_means_2 = pred_means_2[:n_samples]
+
+            # If the r-values are predicted per sample
+            if isinstance(self.decoder.nb,
+                          outputmodules.OutputModuleNBFullDispersion):
+
+                # Drop the padding from them too.
+                pred_r_values_2 = pred_r_values_2[:n_samples]
 
         #-------------------------------------------------------------#
 
@@ -4190,6 +4326,55 @@ class BulkDGDBase(nn.Module, abc.ABC):
         # Return the representations, the predicted means and r-values,
         # and the time data.
         return rep_2, pred_means_2, pred_r_values_2, time
+
+
+    @staticmethod
+    def _pad_dataset(dataset: dataclasses.GeneExpressionDataset,
+                     rows: list[int]) -> \
+                        dataclasses.GeneExpressionDataset:
+        """Get a dataset with some of its samples repeated at the end.
+
+        Parameters
+        ----------
+        dataset : \
+            :class:`bulkdgd.core.dataclasses.GeneExpressionDataset`
+            The dataset.
+
+        rows : :class:`list`
+            The indexes of the samples repeated.
+
+        Returns
+        -------
+        padded : \
+            :class:`bulkdgd.core.dataclasses.GeneExpressionDataset`
+            The dataset itself if no sample is repeated, otherwise a
+            copy with the repeated samples at the end.
+        """
+
+        # If no sample is repeated, return the dataset.
+        if not rows:
+            return dataset
+
+        # Copy the dataset.
+        padded = copy.copy(dataset)
+
+        # Add the repeated samples' names, counts and scaling factors.
+        padded._samples = dataset.samples.append(dataset.samples[rows])
+        padded._data_exp = torch.cat([dataset.data_exp,
+                                      dataset.data_exp[rows]])
+        padded._mean_exp = torch.cat([dataset.mean_exp,
+                                      dataset.mean_exp[rows]])
+
+        # Add their mask rows and labels, if any.
+        if dataset._mask is not None:
+            padded._mask = torch.cat([dataset._mask,
+                                      dataset._mask[rows]])
+        if dataset._labels is not None:
+            padded._labels = torch.cat([dataset._labels,
+                                        dataset._labels[rows]])
+
+        # Return the copy.
+        return padded
 
 
     def _final_losses(self,

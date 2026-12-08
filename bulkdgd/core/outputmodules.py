@@ -49,6 +49,7 @@ __doc__ = \
 
 
 # Import from the standard library.
+import functools
 import logging as log
 import math
 from typing import Optional
@@ -95,6 +96,41 @@ ML_SCALE_TOL = 1.0e-12
 
 # Set the most Newton steps of a maximum-likelihood scaling factor.
 ML_SCALE_MAX_ITER = 100
+
+# Set the multiple a row is padded to before a fixed-order sum.
+ROW_SUM_ALIGNMENT = 64
+
+
+#######################################################################
+
+
+def sum_rows(values: torch.Tensor,
+             keepdim: bool = False) -> torch.Tensor:
+    """Sum a tensor over its last dimension, each row's sum
+    independent of where the row sits in the tensor.
+
+    Parameters
+    ----------
+    values : :class:`torch.Tensor`
+        The tensor.
+
+    keepdim : :class:`bool`, ``False``
+        Whether to keep the last dimension (of length 1).
+
+    Returns
+    -------
+    sums : :class:`torch.Tensor`
+        The rows' sums.
+    """
+
+    # Get the zeros padding a row to the alignment's multiple.
+    pad = - values.shape[-1] % ROW_SUM_ALIGNMENT
+
+    # Sum the padded rows (each starting equally aligned, so the GPU
+    # adds a row's values in one order).
+    return F.pad(values,
+                 (0, pad)).sum(dim = -1,
+                               keepdim = keepdim)
 
 
 #######################################################################
@@ -153,7 +189,8 @@ def get_ml_scaling_factors(obs_counts: torch.Tensor,
                            r_values: Optional[torch.Tensor] = None,
                            mask: Optional[torch.Tensor] = None,
                            tol: float = ML_SCALE_TOL,
-                           max_iter: int = ML_SCALE_MAX_ITER) \
+                           max_iter: int = ML_SCALE_MAX_ITER,
+                           fixed_order: bool = False) \
                                 -> torch.Tensor:
     """Get the scaling factors maximizing each sample's negative
     binomial (or Poisson) likelihood, with the predicted means and
@@ -183,6 +220,10 @@ def get_ml_scaling_factors(obs_counts: torch.Tensor,
     max_iter : :class:`int`, ``ML_SCALE_MAX_ITER``
         The most Newton steps.
 
+    fixed_order : :class:`bool`, ``False``
+        Whether to sum each sample's genes in an order independent of
+        the other samples (see :func:`sum_rows`).
+
     Returns
     -------
     scaling_factors : :class:`torch.Tensor`
@@ -200,10 +241,14 @@ def get_ml_scaling_factors(obs_counts: torch.Tensor,
         # Get the genes' weights (1.0 for the measured ones).
         w = 1.0 if mask is None else mask.detach().double()
 
+        # Get the sum over the genes.
+        total = \
+            functools.partial(sum_rows, keepdim = True) if fixed_order \
+            else functools.partial(torch.sum, dim = -1, keepdim = True)
+
         # Start from the ratio of the totals (the Poisson maximum), on
         # the log scale.
-        t = torch.log((x * w).sum(dim = -1, keepdim = True)
-                      / (m * w).sum(dim = -1, keepdim = True))
+        t = torch.log(total(x * w) / total(m * w))
 
         # If the counts are Poisson, return the factors.
         if r_values is None:
@@ -224,15 +269,11 @@ def get_ml_scaling_factors(obs_counts: torch.Tensor,
             d = r + mu
 
             # Get the score in the log scaling factor.
-            g = torch.sum(w * (x - (x + r) * mu / d),
-                          dim = -1,
-                          keepdim = True)
+            g = total(w * (x - (x + r) * mu / d))
 
             # Get its derivative (negative: the likelihood is concave
             # in the log scaling factor).
-            h = - torch.sum(w * (x + r) * (mu / d) * (r / d),
-                            dim = -1,
-                            keepdim = True)
+            h = - total(w * (x + r) * (mu / d) * (r / d))
 
             # Get the moving samples' steps, at most 1 on the log
             # scale.

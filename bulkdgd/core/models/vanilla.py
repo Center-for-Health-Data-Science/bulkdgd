@@ -50,6 +50,7 @@ import torch
 
 # Import from 'bulkdgd'.
 from .. import (
+    outputmodules,
     representations,
     _util)
 from . import base
@@ -1132,14 +1133,16 @@ class BulkDGD(base.BulkDGDBase):
 
             # Get the reconstruction loss per candidate by summing over
             # the genes: shape (batch, reps, components).
-            recon_loss_final = recon_loss.sum(-1).clone()
+            recon_loss_final = outputmodules.sum_rows(recon_loss)
 
         # If the reduction method is 'mean'
         elif spec.loss_reduction_type == "mean":
 
             # Get the reconstruction loss per candidate by averaging
             # over the genes: shape (batch, reps, components).
-            recon_loss_final = recon_loss.mean(-1).clone()
+            recon_loss_final = \
+                outputmodules.sum_rows(recon_loss) \
+                / recon_loss.shape[-1]
 
         # Flatten it to (batch * reps * components).
         recon_loss_final = \
