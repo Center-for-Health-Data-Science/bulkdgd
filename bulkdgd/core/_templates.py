@@ -2104,7 +2104,7 @@ CONFIG_MODEL = {
     # The precision the model's parameters are built in.
     "dtype" : {
         "type" : (str,),
-        "choices" : ["float32", "float64"],
+        "choices" : ["float64"],
         "default" : "float64",
         },
 

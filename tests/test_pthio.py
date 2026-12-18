@@ -382,7 +382,7 @@ def test_index_mismatch_is_caught(tmp_path: pathlib.Path,
     record = index["entries"]["weight"]
 
     # Set the changed fields.
-    changes = {"dtype" : "float32",
+    changes = {"dtype" : "int64",
                "shape" : [36, 5],
                "pieces" : record["pieces"][:-1]}
 

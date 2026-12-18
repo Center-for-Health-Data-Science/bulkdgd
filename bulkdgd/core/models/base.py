@@ -207,11 +207,10 @@ class BulkDGDBase(nn.Module, abc.ABC):
     GMM_TYPES = ["lgmm", "tgmm"]
 
     # Set the supported precisions.
-    DTYPES = ["float32", "float64"]
+    DTYPES = ["float64"]
 
     # Map each precision to its torch data type.
-    _DTYPES_TORCH = {"float32" : torch.float32,
-                     "float64" : torch.float64}
+    _DTYPES_TORCH = {"float64" : torch.float64}
 
     # Set the model's type in the configuration (set by each model).
     MODEL_TYPE = None
@@ -266,8 +265,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
             (``"ml"``: the factor maximizing the sample's likelihood,
             the predicted means divided by their median).
 
-        dtype : :class:`str`, \
-            {``"float32"``, ``"float64"``}, ``"float64"``
+        dtype : :class:`str`, {``"float64"``}, ``"float64"``
             The precision of the model's parameters and computations.
 
         device : :class:`str`, ``"cpu"``
@@ -680,10 +678,26 @@ class BulkDGDBase(nn.Module, abc.ABC):
         # Try to load the parameters.
         try:
 
+            # Read the parameters.
+            state_dict = pthio.load_state_dict(file = pth_file,
+                                               map_location = device)
+
+            # For each parameter
+            for name, value in state_dict.items():
+
+                # If it is a floating-point tensor not in float64
+                if isinstance(value, torch.Tensor) \
+                        and value.is_floating_point() \
+                        and value.dtype != torch.float64:
+
+                    # Raise an error.
+                    raise ValueError(
+                        f"'{name}' is stored as "
+                        f"{str(value.dtype).removeprefix('torch.')}, "
+                        "not float64.")
+
             # Load the parameters.
-            mod.load_state_dict(
-                pthio.load_state_dict(file = pth_file,
-                                      map_location = device))
+            mod.load_state_dict(state_dict)
 
         # If something went wrong
         except Exception as e:
@@ -709,7 +723,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
 
         Parameters
         ----------
-        dtype : :class:`str`, {``"float32"``, ``"float64"``}
+        dtype : :class:`str`, {``"float64"``}
             The precision.
 
         Returns
@@ -832,7 +846,7 @@ class BulkDGDBase(nn.Module, abc.ABC):
     @property
     def dtype(self):
         """The precision of the model's parameters and computations
-        (``"float32"`` or ``"float64"``).
+        (``"float64"``).
         """
 
         return self._dtype

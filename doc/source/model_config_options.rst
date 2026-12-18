@@ -250,11 +250,6 @@ The options that can be specified are described below.
 
   :meth:`bulkdgd.core.models.BulkDGD.impute` works with both scaling factors when the unmeasured counts are given as NaN, estimating the scaling factor from the measured genes. Passing a panel of measured genes as ``genes_measured`` works only with ``"mean"``.
 
-* ``"dtype"`` is the precision the model's parameters are built in and its computations run in. This is a string that can take one of the following values:
-
-   * ``"float32"`` for single precision, which is torch's own default.
-   * ``"float64"`` for double precision. This is the default.
-
-  The precision cannot be changed after the model is built. Like ``"scaling_factor"``, it is read back from this file whenever the model is loaded. The model is built, trained, searched and fitted in this precision whatever torch's default dtype is, and torch's default is restored afterwards.
+* ``"dtype"`` is the precision the model's parameters are built in and its computations run in. The only value is ``"float64"`` (double precision), which is the default. The model is built, trained, searched and fitted in this precision whatever torch's default dtype is, and torch's default is restored afterwards.
 
 
