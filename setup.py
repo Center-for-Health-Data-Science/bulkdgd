@@ -96,6 +96,7 @@ packages = \
      "bulkdgd._internals",
      "bulkdgd.analysis",
      "bulkdgd.core",
+     "bulkdgd.core.models",
      "bulkdgd.ensemble",
      "bulkdgd.execs",
      "bulkdgd.genes",
