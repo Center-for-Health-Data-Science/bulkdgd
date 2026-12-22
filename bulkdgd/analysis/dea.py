@@ -110,8 +110,8 @@ def _get_scaling_factor(obs_counts: np.ndarray,
     # If the scaling factor is the median
     elif scaling_factor == "median":
 
-        # Return the median of the sample's counts.
-        return np.median(obs_counts)
+        # Return the (lower) median of the sample's counts.
+        return np.sort(obs_counts)[(len(obs_counts) - 1) // 2]
 
     # If the scaling factor is the maximum-likelihood one
     elif scaling_factor == "ml":

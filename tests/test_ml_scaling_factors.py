@@ -45,6 +45,7 @@ import torch
 
 # Import from 'bulkdgd'.
 from bulkdgd.analysis import dea
+from bulkdgd.core import dataclasses
 from bulkdgd.core import outputmodules
 from bulkdgd.core.models import BulkDGD
 
@@ -734,3 +735,32 @@ def test_dea_uses_the_ml_factor():
                        df_hand["p_value"],
                        rtol = 1e-10,
                        atol = 0.0)
+
+
+def test_dea_median_factor_is_the_datasets():
+    """Check that the DEA's median factor is the dataset's lower
+    median, in double precision.
+    """
+
+    # Get one sample's counts, with two different middle values.
+    counts = np.array([[0.0, 3.0, 5.0, 8.0, 13.0, 21.0]])
+
+    # Get the genes.
+    genes = [f"ENSG{i:011d}" for i in range(1, 7)]
+
+    # Get the dataset.
+    dataset = dataclasses.GeneExpressionDataset(
+        df = pd.DataFrame(counts,
+                          index = ["sample"],
+                          columns = genes),
+        scaling_factor = "median")
+
+    # Get the DEA's factor.
+    scale = dea._get_scaling_factor(obs_counts = counts[0],
+                                    scaling_factor = "median")
+
+    # Check the dataset's precision.
+    assert dataset.data_exp.dtype == torch.float64
+
+    # Check both are the lower median.
+    assert scale == float(dataset.mean_exp[0, 0]) == 5.0

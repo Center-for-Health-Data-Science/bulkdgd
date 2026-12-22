@@ -220,9 +220,10 @@ class GeneExpressionDataset(object):
 
         # Get the gene expression for all samples.
         data_exp = \
-            torch.Tensor(\
+            torch.tensor(\
                 np.array(df.loc[self.samples, self.genes].values,
-                         dtype = "float64"))
+                         dtype = "float64"),
+                dtype = torch.float64)
 
         #-------------------------------------------------------------#
 
